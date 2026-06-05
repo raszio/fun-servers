@@ -6,7 +6,17 @@ services:
       - "27015:27015/udp"
       - "27015:27015/tcp"
     environment:
-      - MAXPLAYERS=12
+      - SERVER_NAME=${SERVER_NAME:-GG CS Server}
+      - MAXPLAYERS=${MAXPLAYERS:-12}
+      - START_MAP=${START_MAP:-de_dust2}
+      - SERVER_PASSWORD=${SERVER_PASSWORD:-}
+      - RCON_PASSWORD=${RCON_PASSWORD:-example}
+      - START_MONEY=${START_MONEY:-16000}
+      - BUY_TIME=${BUY_TIME:-0.25}
+      - FRIENDLY_FIRE=${FRIENDLY_FIRE:-1}
+      - ADMIN_STEAM=${ADMIN_STEAM:-}
+      - RESTART_ON_FAIL=${RESTART_ON_FAIL:-true}
+      - SV_LAN=${SV_LAN:-0}
     restart: unless-stopped
     # Optional: Uncomment the volumes section below if you want to use a custom server.cfg
     volumes:
