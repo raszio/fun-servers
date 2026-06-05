@@ -1,0 +1,13 @@
+services:
+  cstrike:
+    image: cajuclc/cstrike-docker:latest
+    container_name: cs16_dedicated
+    ports:
+      - "27015:27015/udp"
+      - "27015:27015/tcp"
+    environment:
+      - MAXPLAYERS=12
+    restart: unless-stopped
+    # Optional: Uncomment the volumes section below if you want to use a custom server.cfg
+    volumes:
+      - ./server.cfg:/home/steam/cstrike/cstrike/server.cfg
