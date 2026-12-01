@@ -1,0 +1,2 @@
+# Fixture: an AWS account ID must never be committed under servers/ (public repo).
+role: arn:aws:iam::123456789012:role/fun-gru1

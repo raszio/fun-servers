@@ -1,0 +1,2 @@
+# Fixture: an IP address must never be committed under servers/ (public repo).
+ip: 203.0.113.10

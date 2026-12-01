@@ -1,0 +1,2 @@
+# Fixture: an AWS instance ID must never be committed under servers/ (public repo).
+instance: i-0123456789abcdef0
