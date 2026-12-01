@@ -1,0 +1,29 @@
+name: validate
+
+# Lint only. Nothing deploys from CI: the Operator pushes deploys from the laptop (docs/adr/0001).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Repo invariants (encryption, no public-repo identifiers)
+        run: scripts/check-repo.sh
+
+      - name: check-repo tests (fixtures must be rejected)
+        run: scripts/test-check-repo.sh
+
+      - name: yamllint
+        run: pipx run yamllint --strict .
+
+      - name: shellcheck
+        run: shellcheck -x -P scripts scripts/*.sh

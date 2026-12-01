@@ -17,6 +17,7 @@ run_case() {
     cp "$src" "$tmp/$path"
   fi
   git -C "$tmp" add -A
+  [[ -z $path ]] || git -C "$tmp" add -f "$path"  # as if forced past .gitignore
   (cd "$tmp" && scripts/check-repo.sh >/dev/null 2>&1)
   rc=$?
   rm -rf "$tmp"

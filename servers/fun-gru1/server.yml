@@ -1,0 +1,19 @@
+# Server: fun-gru1 (DNS: fun-gru1.davi.dev.br)
+# Public repo: no account IDs, instance IDs or IPs here. Those live in the Operator's AWS CLI profile and notes.
+name: fun-gru1
+provider: aws
+region: sa-east-1
+location: GRU                # IATA code of the region's airport
+instance_type: t3.micro
+os: amazon-linux-2023
+dns: fun-gru1.davi.dev.br    # Cloudflare record, rewritten on every start (docs/adr/0003)
+ip: none                     # no Elastic IP: the public IP changes on every start (docs/adr/0003)
+start: n8n-form              # mostly stopped; the Operator's n8n form starts it and updates DNS
+backups: true                # App state goes to the private fun backups bucket (docs/adr/0004)
+
+# Expected security group rules (applied by hand in the AWS console; keep this list in sync).
+# OPERATOR_IPS is a placeholder: the real allowlist is never committed.
+firewall:
+  - {port: 22, proto: tcp, source: "OPERATOR_IPS"}
+  - {port: 27015, proto: udp, source: any}   # HLDS game traffic
+  - {port: 27015, proto: tcp, source: any}   # HLDS RCON / server queries

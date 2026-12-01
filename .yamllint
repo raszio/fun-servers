@@ -1,0 +1,17 @@
+extends: default
+rules:
+  line-length: disable
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false", "yes", "no"]
+    check-keys: false
+  comments-indentation: disable
+  comments:
+    min-spaces-from-content: 1
+  indentation:
+    indent-sequences: consistent
+# /docker-compose.yml: legacy root stack, left as-is until cutover (docs/adr/0005)
+ignore: |
+  .git/
+  .claude/
+  /docker-compose.yml

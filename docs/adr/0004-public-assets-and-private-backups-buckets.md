@@ -1,0 +1,13 @@
+# Two fun buckets: public assets and private, versioned backups
+
+Fun content gets its own two S3 buckets, separate from client-servers' business buckets:
+
+- **fun assets bucket** (public read): content players download, e.g. cs16 maps for fastdl. Nothing in it is secret, and it can be rebuilt from the original sources.
+- **fun backups bucket** (private, versioned): App state that can't be rebuilt, e.g. bans and stats. Versioning with a noncurrent-version expiry makes an overwrite or delete recoverable.
+
+Business buckets are not used for fun content: a public game asset must never share a bucket, policy or CDN with Client data.
+
+## Consequences
+
+- Two bucket policies with opposite postures; keep each bucket single-purpose so a policy change can't expose the other's content.
+- Real bucket names stay out of this public repo where they would reveal account details; scripts take them from the Operator's environment.

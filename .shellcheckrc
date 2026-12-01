@@ -1,0 +1,2 @@
+# Single-quoted $VARS are intentionally expanded inside containers (sh -c).
+disable=SC2016

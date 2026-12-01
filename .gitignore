@@ -1,0 +1,16 @@
+# Never commit plaintext secrets. Only *.sops.env (encrypted) is allowed.
+*.env
+!*.sops.env
+*.dec
+*.plain
+
+# age / ssh private keys
+*.key
+age.txt
+id_*
+!*.pub
+
+# local tooling
+.venv/
+*.retry
+.DS_Store

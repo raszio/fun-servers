@@ -1,0 +1,18 @@
+# SOPS encryption rules. Every *.sops.env file is encrypted for:
+#   - operator: the Operator's working age key (laptop)
+#   - recovery: a recovery age key that lives only in the Operator's password manager
+#
+# No Server key: Servers never decrypt anything. The Operator decrypts on the laptop
+# at deploy time and pushes the result over SSH (docs/adr/0001).
+# Same two public keys as client-servers.
+
+keys:
+  - &operator age1vesq3v90z2fggq0vn3drp3c7w2w94kc2zn2wtmugqu74yzerz4gs9dp55z
+  - &recovery age1z37a6m39qjvqdf75q62h5syf6ex3n44k779f4u22ne8kg4327vkstspa6h
+
+creation_rules:
+  - path_regex: \.sops\.env$
+    key_groups:
+      - age:
+          - *operator
+          - *recovery

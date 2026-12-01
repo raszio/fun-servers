@@ -1,0 +1,16 @@
+# Server: __SERVER__ (DNS: __SERVER__.davi.dev.br)
+# Public repo: no account IDs, instance IDs or IPs here.
+name: __SERVER__
+provider: aws
+region: __REGION__           # e.g. sa-east-1
+location: __LOCATION__       # IATA code of the region's airport, e.g. GRU
+instance_type: t3.micro
+os: amazon-linux-2023
+dns: __SERVER__.davi.dev.br
+ip: none                     # no Elastic IP (docs/adr/0003)
+start: n8n-form
+backups: true
+
+# Expected security group rules (applied by hand; keep this list in sync)
+firewall:
+  - {port: 22, proto: tcp, source: "OPERATOR_IPS"}

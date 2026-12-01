@@ -1,0 +1,53 @@
+# fun-servers
+
+Infrastructure-as-code for the Operator's own game and hobby Servers: the "fun" sibling of client-servers, with the same layout and vocabulary but a lighter threat model (no Clients, no business data, downtime is acceptable). Vocabulary: [GLOSSARY.md](GLOSSARY.md). Why things are this way: [docs/adr/](docs/adr/).
+
+This repo is **public**: no secrets in plaintext, and no account IDs, instance IDs or IP addresses. `make lint` and CI refuse them.
+
+```
+ansible/          provisioning + hardening (run from your laptop)
+templates/        skeletons for a new Server / App
+servers/<name>/   one folder per Server: server.yml, apps/<app>/
+scripts/          Operator scripts (laptop): repo checks, AWS setup
+docs/adr/         decisions
+docs/runbooks/    step-by-step procedures
+```
+
+Nothing is deployed from this repo yet. The current cs16 server still runs from the legacy root files (`deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`), which stay until cutover.
+
+## How it works
+
+```
+ you ── PR ──▶ GitHub (CI: lint only) ── merge ──▶ main
+  │
+  └── when you choose (ADR 0001): decrypt on laptop ── SSH push ──▶ Server ── docker compose up
+                                                                    │
+ n8n form ── start instance + update Cloudflare DNS (ADR 0003) ─────┘
+```
+
+- **Servers** are declared in `servers/<server>/server.yml`: provider, region, size, OS, DNS name, how it starts, expected firewall. Real identifiers (account, instance, IPs, SSH allowlist) stay out of the repo.
+- **Apps** live in `servers/<server>/apps/<app>/`, one folder per App with everything it owns.
+- **Deploys** are pushed from the Operator's laptop over SSH, only when the Operator runs them ([ADR 0001](docs/adr/0001-push-deploys-from-the-operator-laptop.md)), so a merge never restarts a game mid-match. There is no agent on the Server and no deploy repo.
+- **Secrets**: SOPS + age. `*.sops.env` files are encrypted for the operator and recovery keys only (`.sops.yaml`); Servers hold no age key. Edit with `sops <file>`.
+- **Start/stop**: a Server is mostly stopped and has no fixed IP. An n8n form starts it and points its DNS name at the new IP ([ADR 0003](docs/adr/0003-no-fixed-ip-started-on-demand.md)). Always use the DNS name.
+- **Storage**: a public fun assets bucket (fastdl content) and a private, versioned fun backups bucket (App state), never the business buckets ([ADR 0004](docs/adr/0004-public-assets-and-private-backups-buckets.md)).
+- **Rollback**: `git revert`, then deploy again.
+
+## Servers
+
+| Server | Where | DNS | Apps |
+|---|---|---|---|
+| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (not yet migrated) |
+
+## Runbooks
+
+Added as each capability lands in `docs/runbooks/`.
+
+## First-time setup
+
+Laptop tools: `git`, `sops`, `age`, `aws` CLI (+ `shellcheck`, `yamllint` for `make lint`).
+
+1. **age keys.** The same operator and recovery keys as client-servers. Their public keys are already in `.sops.yaml`; your private working key is at `~/.config/sops/age/keys.txt`.
+2. **AWS.** An AWS CLI profile for the account the fun Servers run in ([ADR 0002](docs/adr/0002-existing-aws-root-account.md)). Account and instance IDs stay in that profile, never in this repo.
+3. **GitHub.** Branch protection on `main`: require the `validate` check.
+4. `make lint` before every commit.
