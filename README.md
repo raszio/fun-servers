@@ -38,7 +38,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 
 | Server | Where | DNS | Apps |
 |---|---|---|---|
-| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (UDP 27015, `cs.davi.dev.br`) |
+| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (UDP 27015, `cs.davi.dev.br`); zerotier (UDP 9993: the controller of the players' WC3 virtual LAN, [ADR 0007](docs/adr/0007-self-hosted-zerotier-controller-app.md)) |
 
 ## Runbooks
 
@@ -48,6 +48,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 - [Fastdl: the CloudFront distribution players download maps from](docs/runbooks/fastdl.md)
 - [Cutover of cs.davi.dev.br to the cs16 App](docs/runbooks/cutover-cs16.md) (issue #7, done 2026-12-02)
 - [Upgrade cs16 to ReHLDS: test-port trial, then switch](docs/runbooks/upgrade-cs16.md) (issue #10)
+- [ZeroTier: the players' WC3 virtual LAN](docs/runbooks/zerotier.md) (setup, approve players, rules, troubleshooting)
 - [Break-glass access](docs/runbooks/break-glass.md) (when `raszio` can't SSH in)
 
 ## First-time setup
