@@ -8,9 +8,10 @@
 #   http://<host>/cstrike/maps/de_x.bsp -> s3://<assets bucket>/cs16/maps/de_x.bsp.
 # - Plain HTTP is served, never redirected: the HL client only downloads over HTTP. HTTPS works too.
 # - Public origin (the bucket already allows anonymous GetObject, scripts/aws-assets-bucket-setup.sh): no OAC.
-# - Until the certificate is ISSUED the distribution has no alias (only its *.cloudfront.net name).
-#   Once ISSUED, a re-run adds the host as alias. If another distribution of the account still holds that
-#   alias, the re-run says so; --move-alias then moves it here (CloudFront AssociateAlias, needs a TXT record).
+# - The distribution is always created without alias (only its *.cloudfront.net name). Once the certificate
+#   is ISSUED, the same or a later run attaches it and adds the host as alias, unless another distribution of
+#   the account still holds that alias: then it says so, and --move-alias moves it here (CloudFront
+#   AssociateAlias, needs a TXT record).
 # Prints the Cloudflare records to add by hand (DNS only). Never commit their values: this repo is public.
 source "$(dirname "$0")/lib.sh"
 need aws jq
@@ -30,6 +31,9 @@ comment="fun-servers fastdl $host"       # how a re-run finds the distribution
 acm() { aws acm --region us-east-1 "$@"; }
 cf() { aws cloudfront "$@"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# docs/adr/0002: certificate, Function and distribution are tagged as fun resources of this Server and App
+tags=("Key=project,Value=$TAG_PROJECT" "Key=server,Value=$server" "Key=app,Value=$app")
+cf_tags="Items=[{Key=project,Value=$TAG_PROJECT},{Key=server,Value=$server},{Key=app,Value=$app}]"
 
 # --- 1. certificate (CloudFront only uses us-east-1 certificates) ----------------------------
 cert=$(acm list-certificates --certificate-statuses PENDING_VALIDATION ISSUED \
@@ -39,6 +43,7 @@ if [[ -z $cert || $cert == None ]]; then
   cert=$(acm request-certificate --domain-name "$host" --validation-method DNS \
     --tags "Key=Name,Value=$name" --query CertificateArn --output text)
 fi
+acm add-tags-to-certificate --certificate-arn "$cert" --tags "Key=Name,Value=$name" "${tags[@]}"
 for _ in {1..20}; do  # the validation record shows up a few seconds after the request
   acm describe-certificate --certificate-arn "$cert" >"$tmp/cert.json"
   validation=$(jq -r '.Certificate.DomainValidationOptions[0].ResourceRecord // empty | "\(.Name) \(.Value)"' "$tmp/cert.json")
@@ -64,6 +69,7 @@ fi
 cf publish-function --name "$name" --if-match "$etag" >/dev/null
 function_arn=$(cf describe-function --name "$name" --stage LIVE \
   --query FunctionSummary.FunctionMetadata.FunctionARN --output text)
+cf tag-resource --resource "$function_arn" --tags "$cf_tags"
 
 # --- 3. distribution ------------------------------------------------------------------------
 cache_policy=$(cf list-cache-policies --type managed \
@@ -75,10 +81,11 @@ dist=$(cf list-distributions --query "DistributionList.Items[?Comment=='$comment
 alias=0 conflict=0 check_conflict=0
 if [[ $cert_status == ISSUED ]]; then
   alias=1
-  if [[ -n $dist ]] && ! cf get-distribution-config --id "$dist" --query "DistributionConfig.Aliases.Items" \
+  if [[ -z $dist ]] || ! cf get-distribution-config --id "$dist" --query "DistributionConfig.Aliases.Items" \
        --output text | grep -qxF "$host"; then
-    # CloudFront only answers list-conflicting-aliases once the distribution has a certificate
-    # covering the name, so attach it (without the alias) before asking.
+    # CloudFront only answers list-conflicting-aliases once the distribution exists with a certificate
+    # covering the name, so create it or attach the certificate (without the alias) before asking.
+    # Creating straight away with the alias would fail for good while another distribution holds it.
     alias=0 check_conflict=1
   fi
 fi
@@ -145,6 +152,7 @@ if ((conflict && move_alias)); then
   apply 1
 fi
 
+cf tag-resource --resource "$(cf get-distribution --id "$dist" --query Distribution.ARN --output text)" --tags "$cf_tags"
 domain=$(cf get-distribution --id "$dist" --query Distribution.DomainName --output text)
 state=$(cf get-distribution --id "$dist" --query Distribution.Status --output text)
 log "distribution $dist: $state at $domain (alias: $([[ $alias == 1 ]] && echo "$host" || echo none))"
