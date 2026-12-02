@@ -360,7 +360,9 @@ rm -rf "$sb"
 # --- deploy: the real cs16 App's Reunion salt (issue #12) ------------------------------
 # cs16_secrets <REUNION_SALT line or nothing>: the cs16 App, minus its content (not under test here).
 cs16_secrets() {
-  printf 'RCON_PASSWORD=rcon-new-1\nAMX_ADMIN_PASSWORD=amx-new-2\nADMIN_STEAMID=STEAM_0:1:42\n%s' "$1" >"$sb/secrets.plain"
+  printf 'RCON_PASSWORD=rcon-new-1\nAMX_ADMIN_PASSWORD=amx-new-2\nADMIN_STEAMID=STEAM_0:1:42\n%s%s' \
+    "$(for n in 2 3 4 5; do printf 'ADMIN%s_STEAMID=STEAM_0:0:%s\nADMIN%s_PASSWORD=pw-%s\n' "$n" "$n" "$n" "$n"; done)"$'\n' \
+    "$1" >"$sb/secrets.plain"
   git -C "$sb/repo" rm -q servers/fun-gru1/apps/cs16/content.yml
   git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qm "cs16 without content"
 }
