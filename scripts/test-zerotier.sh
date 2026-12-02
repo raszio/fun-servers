@@ -55,7 +55,8 @@ echo "$*" >>"$STUB/sudo.log"
 cat "$STUB/token"
 SH
   # curl: the controller API on 127.0.0.1:9993. Logs "<method> <path> <body>" and the auth header it got on
-  # stdin (-H @-). Answers $STUB/api/<method>_<path with / as _>, else 404. $STUB/api.down: connection refused.
+  # stdin (-H @-). Answers $STUB/api/<method>_<path with / as _>, else 404; that name + .400: a 400 with that body.
+# $STUB/api.down: connection refused.
   cat >"$sb/remote-bin/curl" <<'SH'
 #!/usr/bin/env bash
 method=GET body='' url=''
@@ -73,6 +74,7 @@ done
 path=${url#http://127.0.0.1:9993}
 echo "$method $path $body" >>"$STUB/api.log"
 f=$STUB/api/${method}${path//\//_}
+[[ -e $f.400 ]] && { cat "$f.400"; echo "curl: (22) The requested URL returned error: 400" >&2; exit 22; }
 [[ -e $f ]] || { echo '{"error":"not found"}'; echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
 cat "$f"
 SH
@@ -162,30 +164,44 @@ rm -rf "$sb"
 # --- apply ----------------------------------------------------------------------------
 # sent <method> <path>: the JSON body of the last such request the controller got
 sent() { awk -v m="$1" -v p="$2" '$1 == m && $2 == p {b = substr($0, length(m p) + 3)} END {print b}' "$sb/api.log"; }
-# body_is_the_definition <body>: the body is exactly the committed definition, and carries the range and rules
-# of issue #15 (literals here, the rules as the official compiler output them for 1.14.2).
+# body_is_the_definition <body>: the body is exactly the committed definition, and carries the network and rules
+# of issue #15: a private 10.x pool inside its route (the range itself is only in network.json), and the rules
+# as the official compiler output them for 1.14.2 (literals here).
 body_is_the_definition() {
   python3 -I - "$1" "$sb/repo/servers/fun-gru1/apps/zerotier/network.json" <<'PY'
-import json, sys
+import ipaddress, json, sys
 b = json.loads(sys.argv[1]); d = json.load(open(sys.argv[2]))
 assert b == d, "body differs from network.json"
 assert b["name"] == "wc3" and b["private"] is True and b["enableBroadcast"] is True
 assert b["v4AssignMode"] == {"zt": True}
-assert b["ipAssignmentPools"] == [{"ipRangeStart": "10.147.29.1", "ipRangeEnd": "10.147.29.254"}]
-assert b["routes"] == [{"target": "10.147.29.0/24", "via": None}]
+[pool], [route] = b["ipAssignmentPools"], b["routes"]
+net = ipaddress.ip_network(route["target"])
+assert route["via"] is None and net.subnet_of(ipaddress.ip_network("10.0.0.0/8"))
+assert ipaddress.ip_address(pool["ipRangeStart"]) in net and ipaddress.ip_address(pool["ipRangeEnd"]) in net
 r = b["rules"]
+
+def accepts(proto, port):  # index of "accept ipprotocol <proto> and <dport|sport> 6112"
+    m = {"type": "MATCH_IP_PROTOCOL", "not": False, "or": False, "ipProtocol": proto}
+    p = {"type": port, "not": False, "or": False, "start": 6112, "end": 6112}
+    return next(i for i in range(len(r) - 2) if r[i:i + 3] == [m, p, {"type": "ACTION_ACCEPT"}])
+
 assert r[:3] == [{"type": "MATCH_ETHERTYPE", "not": True, "or": False, "etherType": 2048},
                  {"type": "MATCH_ETHERTYPE", "not": True, "or": False, "etherType": 2054},
                  {"type": "ACTION_DROP"}]
 assert r[-1] == {"type": "ACTION_DROP"}
 for proto in (6, 17):
     for port in ("MATCH_IP_DEST_PORT_RANGE", "MATCH_IP_SOURCE_PORT_RANGE"):
-        assert any(r[i] == {"type": "MATCH_IP_PROTOCOL", "not": False, "or": False, "ipProtocol": proto}
-                   and r[i + 1] == {"type": port, "not": False, "or": False, "start": 6112, "end": 6112}
-                   and r[i + 2] == {"type": "ACTION_ACCEPT"} for i in range(len(r) - 2)), (proto, port)
+        accepts(proto, port)
+# A new TCP connection (SYN without ACK) to any port but 6112 is dropped before the TCP sport 6112 accept: a
+# player can't reach another port (SMB, RDP) by binding source port 6112.
+syn = [{"type": "MATCH_CHARACTERISTICS", "not": False, "or": False, "mask": "0000000000000002"},
+       {"type": "MATCH_CHARACTERISTICS", "not": True, "or": False, "mask": "0000000000000010"},
+       {"type": "ACTION_DROP"}]
+i = next(i for i in range(len(r) - 2) if r[i:i + 3] == syn)
+assert accepts(6, "MATCH_IP_DEST_PORT_RANGE") < i < accepts(6, "MATCH_IP_SOURCE_PORT_RANGE")
 assert {"type": "MATCH_IP_PROTOCOL", "not": False, "or": False, "ipProtocol": 1} in r
 assert {"type": "MATCH_ETHERTYPE", "not": False, "or": False, "etherType": 2054} in r
-assert len(r) == 20
+assert len(r) == 23
 PY
 }
 
@@ -195,7 +211,7 @@ printf '{"id":"aaaaaaaaaa000002","name":"wc3","revision":1}' >"$sb/api/POST_cont
 run fun-gru1 apply
 check "apply creates the network when the controller has none with that name, and prints its ID" \
   eval 'succeeded && says "created" && says "aaaaaaaaaa000002" && grep -q "^POST /controller/network/aaaaaaaaaa______ " "$sb/api.log"'
-check "apply creates it from the committed definition: name, private, 10.147.29.0/24 pool and route, rules" \
+check "apply creates it from the committed definition: name, private, 10.x pool and route, rules" \
   eval 'body_is_the_definition "$(sent POST /controller/network/aaaaaaaaaa______)"'
 rm -rf "$sb"
 
@@ -223,6 +239,22 @@ printf '{"data":[{"id":"aaaaaaaaaa000001","name":"wc3"},{"id":"aaaaaaaaaa000003"
 run fun-gru1 apply
 check "apply refuses when more than one network has the name, and changes nothing" \
   eval 'refused && says "2 networks named wc3" && says "aaaaaaaaaa000003" && ! grep -q "^POST" "$sb/api.log"'
+rm -rf "$sb"
+
+# The controller refuses the definition (e.g. a rule type it doesn't know): its error is shown, nothing else.
+new_sandbox
+printf '{"error":"invalid rule type FOO"}' >"$sb/api/POST_controller_network_aaaaaaaaaa000001.400"
+run fun-gru1 apply
+check "apply shows the controller's error when it refuses an update, and fails" \
+  eval 'refused && says "invalid rule type FOO" && ! says "Traceback|updated|already matches"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"data":[],"meta":{"networkCount":0}}' >"$sb/api/GET_unstable_controller_network"
+printf '{"error":"invalid rule type FOO"}' >"$sb/api/POST_controller_network_aaaaaaaaaa______.400"
+run fun-gru1 apply
+check "apply shows the controller's error when it refuses to create the network, and fails" \
+  eval 'refused && says "invalid rule type FOO" && ! says "Traceback|created"'
 rm -rf "$sb"
 
 new_sandbox
@@ -280,7 +312,7 @@ members_world() {
     {"address":"bbbbbbbbb1","role":"LEAF","paths":[{"lastReceive":1799999990000},{"lastReceive":1799999995000}]},
     {"address":"bbbbbbbbb3","role":"LEAF","paths":[]}]' >"$sb/api/GET_peer"
 }
-row() { grep -E -- "$1" <<<"$out"; }  # row <regex>: the output lines matching it
+row() { grep -qE -- "$1" <<<"$out"; }  # row <regex>: some output line matches it
 
 new_sandbox
 members_world
@@ -292,7 +324,7 @@ check "members shows name, device ID, ZeroTier IP, approved and last seen (onlin
 check "members shows an approved member that isn't in the peer table as offline" \
   eval 'row "joao-pc +bbbbbbbbb2 +10\.147\.29\.12 +yes +offline"'
 check "members flags a member waiting for approval: marked row, listed first, no name or IP yet, relayed" \
-  eval 'row "^! +\(no name\) +bbbbbbbbb3 +- +WAITING +online \(relayed\)" && [[ $(row "bbbbbbbbb[0-9]" | head -1) == *bbbbbbbbb3* ]]'
+  eval 'row "^! +\(no name\) +bbbbbbbbb3 +- +WAITING +online \(relayed\)" && [[ $(grep -m1 "bbbbbbbbb[0-9]" <<<"$out") == *bbbbbbbbb3* ]]'
 check "members says how to approve a waiting member" \
   eval 'says "waiting for approval: make zt HOST=fun-gru1 CMD=\"authorize <device-id> <person>-<device>\""'
 check "members shows a deauthorized member as not approved, without flagging it as waiting" \

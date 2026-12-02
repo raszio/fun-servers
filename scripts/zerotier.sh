@@ -48,23 +48,23 @@ check_name() {
     || die "bad name '$1': use <person>-<device>, lowercase a-z 0-9 joined by single hyphens (e.g. joao-pc)"
 }
 case $cmd in
-  status) need_args 0 ;;
-  members) need_args 0 ;;
+  status|members|apply) need_args 0 ;;
   authorize|rename) need_args 2; check_id "${cmd_args[0]}"; check_name "${cmd_args[1]}" ;;
   deauthorize|remove) need_args 1; check_id "${cmd_args[0]}" ;;
-  apply)
-    need_args 0
-    [[ -f $def_file ]] || die "no network definition: $def_file"
-    # The definition, compact (one argument, no newlines); refused here if it isn't JSON with a name.
-    body=$(python3 -I -c 'import json, sys
-d = json.load(open(sys.argv[1]))
-assert isinstance(d, dict) and isinstance(d.get("name"), str) and d["name"], "no \"name\""
-print(json.dumps(d, separators=(",", ":")))' "$def_file" 2>&1) || die "$def_file is not a valid network definition: ${body##*$'\n'}"
-    [[ -z $(git status --porcelain -- "$def_file" 2>/dev/null) ]] \
-      || warn "$def_file has uncommitted changes: applying them anyway"
-    ;;
   *) die "unknown command $cmd. $usage" ;;
 esac
+# The committed definition, read once for every command: $net_name (how the network is found on the controller)
+# and $body (the definition compact, one argument with no newlines, what apply POSTs). Refused before any SSH.
+[[ -f $def_file ]] || die "no network definition: $def_file"
+def=$(python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+assert isinstance(d, dict) and isinstance(d.get("name"), str) and d["name"], "no \"name\""
+print(d["name"]); print(json.dumps(d, separators=(",", ":")))' "$def_file" 2>&1) \
+  || die "$def_file is not a valid network definition: ${def##*$'\n'}"
+net_name=${def%%$'\n'*} body=${def#*$'\n'}
+if [[ $cmd == apply && -n $(git status --porcelain -- "$def_file" 2>/dev/null) ]]; then
+  warn "$def_file has uncommitted changes: applying them anyway"
+fi
 host=${host:-$(server_cfg "$server" dns)}
 target=$(operator_user)@$host
 state=$(apps_dir)/zerotier/state
@@ -77,74 +77,78 @@ preflight "$server" "$host"
 ZT_REMOTE='set -euo pipefail
 token=$(sudo cat "$1/authtoken.secret" 2>/dev/null) \
   || { echo "✗ no $1/authtoken.secret: the controller has never started (deploy the zerotier App)" >&2; exit 3; }
-a=(-sS --fail-with-body -X "$2" -H @-)
-[[ -z $4 ]] || a+=(-H "Content-Type: application/json" --data-binary "$4")
-printf "X-ZT1-Auth: %s\n" "$token" | curl "${a[@]}" "http://127.0.0.1:9993$3"'
+curl_args=(-sS --fail-with-body -X "$2" -H @-)
+[[ -z $4 ]] || curl_args+=(-H "Content-Type: application/json" --data-binary "$4")
+printf "X-ZT1-Auth: %s\n" "$token" | curl "${curl_args[@]}" "http://127.0.0.1:9993$3"'
 
 # zt_api <method> <path> [JSON body] -> the controller API's answer on stdout, e.g. zt_api GET /status.
-#   Runs on the Server over SSH: the API only answers on the Server's loopback. On failure says why on stderr
-#   and returns the exit code: 255 SSH failed, 3 no token yet, 7 controller down, 22 HTTP error (the API's
-#   answer, e.g. {"error":...} for a 404, is still on stdout). The arguments are %q-quoted for the Server's
+#   Runs on the Server over SSH: the API only answers on the Server's loopback. On failure prints nothing on
+#   stdout, says why on stderr (for an HTTP error, the controller's own answer) and returns the exit code: 255
+#   SSH failed, 3 no token yet, 7 controller down, 22 HTTP error. The arguments are %q-quoted for the Server's
 #   login shell (bash on Amazon Linux), so a JSON body with quotes and spaces arrives as one argument.
 zt_api() {
-  local rc=0
-  ssh -n -o ConnectTimeout=10 "$target" \
-    "$(printf 'bash -c %q zt-api %q %q %q %q' "$ZT_REMOTE" "$state" "$1" "$2" "${3:-}")" || rc=$?
+  local answer rc=0
+  answer=$(ssh -n -o ConnectTimeout=10 "$target" \
+    "$(printf 'bash -c %q zt-api %q %q %q %q' "$ZT_REMOTE" "$state" "$1" "$2" "${3:-}")") || rc=$?
   case $rc in
-    0|3) ;;  # 3: the Server already said why
+    0) printf '%s\n' "$answer" ;;
+    3) ;;  # the Server already said why
     255) printf '✗ SSH to %s failed\n' "$host" >&2 ;;
     7) printf '✗ controller: down (its API does not answer on %s; is the zerotier App up? make status HOST=%s)\n' \
          "$host" "$server" >&2 ;;
+    22) printf '✗ the controller refused %s %s: %s\n' "$1" "$2" "$answer" >&2 ;;
     *) printf '✗ controller API %s %s failed (curl exit %s)\n' "$1" "$2" "$rc" >&2 ;;
   esac
   return "$rc"
 }
 
-# net_ids <GET /unstable/controller/network answer> <name> -> the IDs of the networks with that name, one per line.
-net_ids() {
-  python3 -I -c 'import json, sys
-print("\n".join(n["id"] for n in json.loads(sys.argv[1])["data"] if n.get("name") == sys.argv[2]))' "$1" "$2"
-}
+# json <python expression> <JSON> [args...] -> the expression's value, with the JSON parsed as j and the extra
+#   arguments in sys.argv[3:], e.g. json 'j["id"]' "$created"
+json() { python3 -I -c 'import json, sys; j = json.loads(sys.argv[2]); print(eval(sys.argv[1]))' "$@"; }
 
-# find_net -> sets $net_name and $nwid: the committed network, found by the definition's name; else dies.
+# find_net -> sets $nets (the controller's networks) and $nwid: the ID of the network named $net_name, empty if
+#   there is none. Dies if several have that name: which one players joined can't be guessed.
 find_net() {
-  local nets ids
-  net_name=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$def_file" 2>/dev/null) \
-    || die "can't read the network name from $def_file"
+  local ids
   nets=$(zt_api GET /unstable/controller/network) || exit 1
-  ids=$(net_ids "$nets" "$net_name")
-  [[ -n $ids ]] || die "network $net_name: not on the controller (create it: make zt HOST=$server CMD=apply)"
-  [[ $ids != *$'\n'* ]] \
-    || die "network $net_name: $(wc -l <<<"$ids") networks have that name: $(paste -sd' ' <<<"$ids"). Refusing to guess."
+  ids=$(json '"\n".join(n["id"] for n in j["data"] if n.get("name") == sys.argv[3])' "$nets" "$net_name")
+  [[ $ids != *$'\n'* ]] || die "$(wc -l <<<"$ids") networks named $net_name on the controller: $(paste -sd' ' <<<"$ids")." \
+    "Refusing to guess; delete the extra one(s) with the controller API."
   nwid=$ids
 }
+# need_net -> find_net, and dies if the network isn't there.
+need_net() {
+  find_net
+  [[ -n $nwid ]] || die "network $net_name: not on the controller (create it: make zt HOST=$server CMD=apply)"
+}
 
-case $cmd in
-  members)
-    find_net
-    st=$(zt_api GET /status) || exit 1
-    members=$(zt_api GET "/unstable/controller/network/$nwid/member") || exit 1
-    peers=$(zt_api GET /peer) || exit 1
-    python3 -I - "$server" "$net_name" "$nwid" "$st" "$members" "$peers" <<'PY'
-import json, sys, time
-server, name, nwid = sys.argv[1:4]
-st, members, peers = json.loads(sys.argv[4]), json.loads(sys.argv[5])["data"], json.loads(sys.argv[6])
-now = st.get("clock") or time.time() * 1000  # the controller's clock (ms): last seen doesn't depend on the laptop's
+# MEMBERS_PY <server> <net name> <nwid> <status> <members> <peers> <summary|table>: the network's members, with
+#   one definition of online for both views: the member's address is in the controller's peer table (members
+#   check in every 60 s, a peer is dropped ~8 min after it goes quiet).
+MEMBERS_PY='import json, sys, time
+server, name, nwid, mode = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[7]
+status, members, peers = json.loads(sys.argv[4]), json.loads(sys.argv[5])["data"], json.loads(sys.argv[6])
+now = status.get("clock") or time.time() * 1000  # the controller clock (ms): last seen does not use the laptop
 peer = {p["address"]: p for p in peers}
+
+def online(m):
+    return m["address"] in peer
 
 def waiting(m):  # joined and never approved (a deauthorized member is not waiting)
     return not m.get("authorized") and not m.get("lastDeauthorizedTime")
 
-def seen(m):  # online = in the controller's peer table; last seen = newest packet on a direct path
-    p = peer.get(m["address"])
-    if p is None:
+def seen(m):  # last seen = newest packet on a direct path
+    if not online(m):
         return "offline"
-    last = max((x.get("lastReceive") or 0 for x in p.get("paths") or []), default=0)
+    last = max((x.get("lastReceive") or 0 for x in peer[m["address"]].get("paths") or []), default=0)
     if not last:
         return "online (relayed)"
     ago = max(0, int((now - last) / 1000))
     return "online, " + (f"{ago}s" if ago < 60 else f"{ago // 60}m" if ago < 3600 else f"{ago // 3600}h") + " ago"
 
+if mode == "summary":
+    print(f"network {name}: {nwid}, {sum(map(online, members))} of {len(members)} members online")
+    sys.exit()
 if not members:
     print(f"network {name} ({nwid}): no members yet (players join its ID, then: authorize <device-id> <person>-<device>)")
     sys.exit()
@@ -157,17 +161,26 @@ for m in sorted(members, key=lambda m: (not waiting(m), m.get("name") or "", m["
     print(fmt.format("!" if waiting(m) else "", m.get("name") or "(no name)", m["address"],
                      ",".join(m.get("ipAssignments") or []) or "-", approved, seen(m)))
 if n_wait:
-    print(f'! {n_wait} waiting for approval: make zt HOST={server} CMD="authorize <device-id> <person>-<device>"')
-PY
-    ;;
+    print(f"! {n_wait} waiting for approval: make zt HOST={server} CMD=\"authorize <device-id> <person>-<device>\"")'
+
+# show_members <summary|table> -> the members of network $nwid (MEMBERS_PY), from three API reads.
+show_members() {
+  local status members peers
+  status=$(zt_api GET /status) || exit 1
+  members=$(zt_api GET "/unstable/controller/network/$nwid/member") || exit 1
+  peers=$(zt_api GET /peer) || exit 1
+  python3 -I -c "$MEMBERS_PY" "$server" "$net_name" "$nwid" "$status" "$members" "$peers" "$1"
+}
+
+case $cmd in
   status)
-    st=$(zt_api GET /status) || exit 1
-    nets=$(zt_api GET /unstable/controller/network) || exit 1
-    python3 -I - "$st" "$nets" <<'PY'
+    status=$(zt_api GET /status) || exit 1
+    find_net
+    python3 -I - "$status" "$nets" <<'PY'
 import json, sys
-st, nets = (json.loads(a) for a in sys.argv[1:])
-online = "online" if st.get("online") else "OFFLINE: it can't reach ZeroTier's roots (UDP 9993 open?)"
-print(f"controller: up (address {st['address']}, version {st['version']}, {online})")
+status, nets = (json.loads(a) for a in sys.argv[1:])
+reach = "online" if status.get("online") else "OFFLINE: it can't reach ZeroTier's roots (UDP 9993 open?)"
+print(f"controller: up (address {status['address']}, version {status['version']}, {reach})")
 if not nets["data"]:
     print("no networks yet")
 for n in nets["data"]:
@@ -175,57 +188,41 @@ for n in nets["data"]:
     print(f"  {n['id']}  {n.get('name') or '(no name)':<12} "
           f"{m.get('authorizedMemberCount', '?')}/{m.get('totalMemberCount', '?')} members authorized")
 PY
-    # The committed network: its ID and how many members are online (members, then the peer table).
-    name=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$def_file" 2>/dev/null) \
-      || die "can't read the network name from $def_file"
-    ids=$(net_ids "$nets" "$name")
-    if [[ -z $ids ]]; then
-      echo "network $name: not on the controller (create it: make zt HOST=$server CMD=apply)"
-    elif [[ $ids == *$'\n'* ]]; then
-      die "network $name: $(wc -l <<<"$ids") networks have that name: $(paste -sd' ' <<<"$ids")"
+    if [[ -z $nwid ]]; then
+      echo "network $net_name: not on the controller (create it: make zt HOST=$server CMD=apply)"
     else
-      members=$(zt_api GET "/unstable/controller/network/$ids/member") || exit 1
-      peers=$(zt_api GET /peer) || exit 1
-      python3 -I - "$name" "$ids" "$members" "$peers" <<'PY'
-import json, sys
-name, nwid, members, peers = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])["data"], json.loads(sys.argv[4])
-up = {p["address"] for p in peers}
-print(f"network {name}: {nwid}, {sum(m['address'] in up for m in members)} of {len(members)} members online")
-PY
+      show_members summary
     fi
     ;;
+  members)
+    need_net
+    show_members table
+    ;;
   apply)
-    nets=$(zt_api GET /unstable/controller/network) || exit 1
-    name=$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["name"])' "$body")
-    ids=$(net_ids "$nets" "$name")
-    if [[ -z $ids ]]; then
-      addr=$(zt_api GET /status | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["address"])') || exit 1
+    find_net
+    if [[ -z $nwid ]]; then
+      status=$(zt_api GET /status) || exit 1
       # <controller address>______: the controller picks a free network ID under its own address.
-      new=$(zt_api POST "/controller/network/${addr}______" "$body") || exit 1
-      id=$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["id"])' "$new")
-      echo "created network $name: $id (make zt CMD=status shows it; give players this ID)"
-    elif [[ $ids == *$'\n'* ]]; then
-      die "$(wc -l <<<"$ids") networks named $name on the controller: $(paste -sd' ' <<<"$ids"). Refusing to guess; delete the extra one(s) with the controller API."
+      created=$(zt_api POST "/controller/network/$(json 'j["address"]' "$status")______" "$body") || exit 1
+      echo "created network $net_name: $(json 'j["id"]' "$created") (make zt CMD=status shows it; give players this ID)"
     else
-      before=$(python3 -I -c 'import json, sys
-print(next(n.get("revision") for n in json.loads(sys.argv[1])["data"] if n["id"] == sys.argv[2]))' "$nets" "$ids")
-      after=$(zt_api POST "/controller/network/$ids" "$body" \
-        | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("revision"))') || exit 1
+      before=$(json 'next(n.get("revision") for n in j["data"] if n["id"] == sys.argv[3])' "$nets" "$nwid")
+      updated=$(zt_api POST "/controller/network/$nwid" "$body") || exit 1
+      after=$(json 'j.get("revision")' "$updated")
       if [[ $before == "$after" ]]; then
-        echo "network $name ($ids) already matches $def_file"
+        echo "network $net_name ($nwid) already matches $def_file"
       else
-        echo "updated network $name ($ids): revision $before -> $after"
+        echo "updated network $net_name ($nwid): revision $before -> $after"
       fi
     fi
     ;;
   authorize|deauthorize|rename|remove)
     id=${cmd_args[0]} new_name=${cmd_args[1]:-}
-    find_net
+    need_net
     # Only an existing member: the controller would create one on a POST to an unknown ID.
     members=$(zt_api GET "/unstable/controller/network/$nwid/member") || exit 1
-    old_name=$(python3 -I -c 'import json, sys
-m = [m for m in json.loads(sys.argv[1])["data"] if m["address"] == sys.argv[2]]
-print(m[0].get("name") or "(no name)" if m else "")' "$members" "$id")
+    old_name=$(json '"".join(m.get("name") or "(no name)" for m in j["data"] if m["address"] == sys.argv[3])' \
+      "$members" "$id")
     [[ -n $old_name ]] || die "$id is not a member of network $net_name: the device joins first (zerotier-cli join $nwid), then shows up in make zt HOST=$server CMD=members"
     path=/controller/network/$nwid/member/$id
     case $cmd in

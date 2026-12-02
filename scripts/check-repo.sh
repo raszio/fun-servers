@@ -48,5 +48,11 @@ while IFS= read -r hit; do
 done < <(git grep -n -I -E '^[[:space:]]*(FROM|image:)[[:space:]]' -- 'servers/**/Dockerfile' 'servers/**/*compose*.yml' \
   | grep -v -E '@sha256:[0-9a-f]{64}' | grep -v -E ':[[:space:]]*FROM[[:space:]]+scratch([[:space:]]|$)')
 
+# 6. ZeroTier flow rules are the compiler's output for their source: rules and rulesSource of every
+#    servers/**/network.json match the pair recorded by scripts/zerotier-rules.sh (it explains why a record).
+while IFS= read -r f; do
+  msg=$(scripts/zerotier-rules.sh --check "$f" 2>&1) || err "${msg#✗ }"
+done < <(git ls-files 'servers/**/network.json')
+
 ((fail)) && exit 1
 echo "✓ repo checks passed"

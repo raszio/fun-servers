@@ -40,6 +40,8 @@ run_case "IP address in another Dockerfile ARG is rejected" fail servers/fun-gru
 run_case "10.x addresses in a ZeroTier network.json pass" pass servers/fun-gru1/apps/x/network.json "$td/private-network.json.fixture"
 run_case "a public IP in a ZeroTier network.json is rejected" fail servers/fun-gru1/apps/x/network.json "$td/public-ip-network.json.fixture"
 run_case "10.x addresses elsewhere in servers/ are rejected" fail servers/fun-gru1/notes.json   "$td/private-network.json.fixture"
+run_case "ZeroTier rules not compiled from rulesSource are rejected" fail servers/fun-gru1/apps/zerotier/network.json "$td/stale-rules-network.json.fixture"
+run_case "ZeroTier rules with no compile record are rejected" fail servers/fun-gru1/apps/x/network.json "$td/stale-rules-network.json.fixture"
 run_case "AWS instance ID in servers/ is rejected" fail servers/fun-gru1/notes.yml               "$td/instance-id.yml.fixture"
 run_case "AWS account ID in servers/ is rejected"  fail servers/fun-gru1/notes.yml               "$td/account-id.yml.fixture"
 run_case "Dockerfile FROM pinned by digest passes" pass servers/fun-gru1/apps/x/Dockerfile        "$td/pinned.Dockerfile.fixture"

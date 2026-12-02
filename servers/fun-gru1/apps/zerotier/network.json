@@ -6,7 +6,7 @@
   "v6AssignMode": {"zt": false, "6plane": false, "rfc4193": false},
   "ipAssignmentPools": [{"ipRangeStart": "10.147.29.1", "ipRangeEnd": "10.147.29.254"}],
   "routes": [{"target": "10.147.29.0/24", "via": null}],
-  "rulesSource": "# Source of rules (ZeroTier rule-compiler 1.14.2: node cli.js wc3.rules). The controller enforces rules only.\n# Only IPv4 and ARP; drops IPv6 and everything else\ndrop not ethertype ipv4 and not ethertype arp;\naccept ethertype arp;\naccept ipprotocol icmp4;\n# WC3 (TCP and UDP 6112, either direction; rules are stateless)\naccept ipprotocol tcp and dport 6112;\naccept ipprotocol tcp and sport 6112;\naccept ipprotocol udp and dport 6112;\naccept ipprotocol udp and sport 6112;\ndrop;\n",
+  "rulesSource": "# Compiled into rules by scripts/zerotier-rules.sh fun-gru1. The controller enforces only rules.\n# Only IPv4 and ARP; drops IPv6 and everything else\ndrop not ethertype ipv4 and not ethertype arp;\naccept ethertype arp;\naccept ipprotocol icmp4;\n# WC3: TCP and UDP 6112. Rules are stateless: replies from 6112 pass by source port, but a new TCP connection\n# (SYN without ACK) goes only to 6112, so binding source port 6112 reaches no other port (SMB, RDP).\naccept ipprotocol tcp and dport 6112;\ndrop chr tcp_syn and not chr tcp_ack;\naccept ipprotocol tcp and sport 6112;\naccept ipprotocol udp and dport 6112;\naccept ipprotocol udp and sport 6112;\ndrop;\n",
   "rules": [
     {"type": "MATCH_ETHERTYPE", "not": true, "or": false, "etherType": 2048},
     {"type": "MATCH_ETHERTYPE", "not": true, "or": false, "etherType": 2054},
@@ -18,6 +18,9 @@
     {"type": "MATCH_IP_PROTOCOL", "not": false, "or": false, "ipProtocol": 6},
     {"type": "MATCH_IP_DEST_PORT_RANGE", "not": false, "or": false, "start": 6112, "end": 6112},
     {"type": "ACTION_ACCEPT"},
+    {"type": "MATCH_CHARACTERISTICS", "not": false, "or": false, "mask": "0000000000000002"},
+    {"type": "MATCH_CHARACTERISTICS", "not": true, "or": false, "mask": "0000000000000010"},
+    {"type": "ACTION_DROP"},
     {"type": "MATCH_IP_PROTOCOL", "not": false, "or": false, "ipProtocol": 6},
     {"type": "MATCH_IP_SOURCE_PORT_RANGE", "not": false, "or": false, "start": 6112, "end": 6112},
     {"type": "ACTION_ACCEPT"},

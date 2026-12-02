@@ -14,10 +14,12 @@
 #   network ID), authtoken.secret, and controller.d/ (networks and members). Lives only on the Server and in the
 #   private backups bucket (never git: the network ID stays out of this public repo). deploy.sh never syncs
 #   over it; it restores state/ from the bucket when empty, subdirectories included. Backed up at shutdown
-#   and daily (Ansible role app_state). Losing it means a new network ID and every player rejoining.
+#   and daily (Ansible role app_state). Losing it means a new network ID and every player rejoining. A restored
+#   zerotier-one.pid or .port is harmless: the daemon rewrites both on start (docs/adr/0007).
 # - network.json: the network's definition (name, private, its 10.x pool and route, IPv4 auto-assign, flow
 #   rules as the compiler's JSON, their source in rulesSource). Not read by the container: `make zt CMD=apply`
-#   posts it to the controller from the laptop. Rules change = edit both, commit, apply (no deploy needed).
+#   posts it to the controller from the laptop. Rules change: edit rulesSource, scripts/zerotier-rules.sh
+#   fun-gru1 (compiles rules, records the pair in rules.sha256; make lint checks it), commit, apply. No deploy.
 #   Ports are opened only in the EC2 security group, never on the Server.
 services:
   controller:

@@ -293,7 +293,7 @@ check "an App without state mounts restores nothing" \
 rm -rf "$sb"
 
 new_sandbox
-printf '{"name": "lan", "routes": [{"target": "10.147.29.0/24"}]}\n' >"$sb/repo/servers/test-srv/apps/demo/network.json"
+printf '{"name": "lan", "routes": [{"target": "<lan range>"}]}\n' >"$sb/repo/servers/test-srv/apps/demo/network.json"
 git -C "$sb/repo" add -A && git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qm "a data file in the App"
 run scripts/deploy.sh test-srv demo
 check "a plain data file in the App folder (zerotier's network.json) deploys, shipped as committed" \
