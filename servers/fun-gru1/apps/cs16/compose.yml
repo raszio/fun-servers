@@ -6,6 +6,9 @@
 #   same port inside, so the server advertises the port players actually use. UDP only: RCON is UDP too.
 # - Secrets: rendered/ (server.cfg, users.ini) is written by deploy.sh from secrets.sops.env,
 #   dir 0700 / files 0600, owned by uid 1000 (the image's steam user).
+# - content/: custom maps/sounds/sprites from the fun assets bucket (content.yml), mirrored by deploy.sh and
+#   mounted read-only as cstrike_downloads, which HLDS searches after cstrike/. A directory mount, so new
+#   files show up without recreating the container (changelevel picks them up).
 # - logs/: HLDS logs (server.cfg turns logging on); files older than 14 days are removed daily (Ansible).
 services:
   hlds:
@@ -20,6 +23,7 @@ services:
       - ./rendered/server.cfg:/home/steam/cstrike/cstrike/server.cfg:ro
       - ./rendered/users.ini:/home/steam/cstrike/cstrike/addons/amxmodx/configs/users.ini:ro
       - ./logs:/home/steam/cstrike/cstrike/logs
+      - ./content:/home/steam/cstrike/cstrike_downloads:ro
     deploy:
       resources:
         limits:

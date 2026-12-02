@@ -9,6 +9,10 @@
 # - --name: compose project and folder on the Server (default: <app>), for a side-by-side test deploy.
 #   --port: written as GAME_PORT to <app dir>/.env for compose. --host: SSH/DNS name override while
 #   the Server's own DNS name doesn't point at it yet (docs/runbooks/deploy-app.md).
+# - App content (docs/runbooks/app-content.md): if the App has content.yml, syncs s3://<assets_bucket
+#   from server.yml>/<prefix>/ into a cache on this laptop, refuses if a map named in mapcycle.txt or
+#   maps.ini is neither in that content nor in stock-maps.txt, then rsyncs it to <app dir>/content/ on
+#   the Server (exact mirror). Pushed from the laptop: the Server has no AWS credentials.
 # - Refuses to touch a compose project that has containers not deployed from this App folder.
 # Never rolls back by itself: rollback is `git revert` + deploy again.
 source "$(dirname "$0")/lib.sh"
@@ -56,8 +60,25 @@ find "$work/app" -name '*.template' -delete
 rm -f "$work/app/secrets.sops.env"
 [[ -z $port ]] || printf 'GAME_PORT=%s\n' "$port" >"$work/app/.env"
 
+content=''
+if [[ -f $work/app/content.yml ]]; then
+  bucket=$(server_cfg "$server" assets_bucket)
+  url=s3://$bucket/$(yml_get "$work/app/content.yml" prefix)
+  content=${XDG_CACHE_HOME:-$HOME/.cache}/fun-servers/assets/${url#s3://}
+  log "fetching $url/ into $content"
+  mkdir -p "$content"
+  aws s3 sync "$url/" "$content/" --delete --only-show-errors --region "$(server_cfg "$server" region)" \
+    || die "couldn't fetch App content from $url/: nothing was sent to $host"
+  check_maps "$work/app" "$content" "$url" \
+    || die "maps missing from the App content: upload them to $url/maps/ or remove them from the list. Nothing was sent to $host"
+fi
+
 log "syncing $src@$(git rev-parse --short HEAD) to $target:$dir"
-rsync -rlt --delete --chmod=D0755,F0644 --exclude=/rendered/ --exclude=/logs/ "$work/app/" "$target:$dir/"
+rsync -rlt --delete --chmod=D0755,F0644 --exclude=/rendered/ --exclude=/logs/ --exclude=/content/ "$work/app/" "$target:$dir/"
+if [[ -n $content ]]; then
+  log "syncing App content to $target:$dir/content/"
+  rsync -rlt --delete --chmod=D0755,F0644 "$content/" "$target:$dir/content/"
+fi
 rsync -rlt --delete --rsync-path="sudo rsync" --chown=1000:1000 --chmod=D0700,F0600 \
   "$work/rendered/" "$target:$dir/rendered/"
 

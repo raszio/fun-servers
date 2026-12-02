@@ -30,6 +30,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 - **Deploys** are pushed from the Operator's laptop over SSH, only when the Operator runs them ([ADR 0001](docs/adr/0001-push-deploys-from-the-operator-laptop.md)), so a merge never restarts a game mid-match. There is no agent on the Server and no deploy repo.
 - **Secrets**: SOPS + age. `*.sops.env` files are encrypted for the operator and recovery keys only (`.sops.yaml`); Servers hold no age key. Edit with `sops <file>`.
 - **Start/stop**: a Server is mostly stopped and has no fixed IP. An n8n form starts it and points its DNS name at the new IP ([ADR 0003](docs/adr/0003-no-fixed-ip-started-on-demand.md)). Always use the DNS name.
+- **Content**: custom maps and sounds aren't in images. They live in the assets bucket and deploy mirrors them to the Server ([runbook](docs/runbooks/app-content.md)).
 - **Storage**: a public fun assets bucket (fastdl content) and a private, versioned fun backups bucket (App state), never the business buckets ([ADR 0004](docs/adr/0004-public-assets-and-private-backups-buckets.md)).
 - **Rollback**: `git revert`, then deploy again.
 
@@ -43,6 +44,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 
 - [Provision a Server](docs/runbooks/provision-server.md)
 - [Deploy an App, status, stop](docs/runbooks/deploy-app.md)
+- [App content: add a map, the assets bucket](docs/runbooks/app-content.md)
 - [Break-glass access](docs/runbooks/break-glass.md) (when `raszio` can't SSH in)
 
 ## First-time setup

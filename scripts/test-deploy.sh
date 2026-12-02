@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/test-deploy.sh -> deploy.sh and server.sh against stubbed aws/dig/sops/ssh/rsync. Run by CI and by `make lint`.
+# scripts/test-deploy.sh -> deploy.sh, server.sh and aws-assets-bucket-setup.sh against stubbed aws/dig/sops/ssh/rsync. Run by CI and by `make lint`.
 # Each case copies the tracked tree into a scratch git repo with a fake Server (test-srv) and App (demo),
 # puts stubs first on PATH, runs the script and checks exit code, output and what would reach the Server.
 # Nothing here talks to AWS, DNS or a real Server.
@@ -18,6 +18,7 @@ name: test-srv
 region: sa-east-1
 dns: test-srv.example.test
 aws_name_tag: test-srv
+assets_bucket: test-assets
 YML
   printf 'services: {}\n' >"$sb/repo/servers/test-srv/apps/demo/compose.yml"
   printf 'hostname "demo"\nrcon_password "${RCON_PASSWORD}"\n' >"$sb/repo/servers/test-srv/apps/demo/game.cfg.template"
@@ -41,6 +42,11 @@ case " $* " in
   *" describe-instances "*) cat "$STUB/aws.describe" ;;
   *" stop-instances "*) echo '{}' ;;
   *" sts get-caller-identity "*) echo '{}' ;;
+  *" head-bucket "*) [[ -e $STUB/bucket.exists ]] || { echo "Not Found" >&2; exit 254; } ;;
+  *" s3 sync s3://"*)  # aws s3 sync s3://<bucket>/<prefix>/ <dir> ...: mirror $STUB/s3/<bucket>/<prefix>/ into <dir>
+    a=("$@"); src=${a[2]#s3://}; dst=${a[3]}
+    [[ -e $STUB/s3.fail ]] && { echo "AccessDenied" >&2; exit 1; }
+    rm -rf "$dst"; mkdir -p "$dst"; [[ -d $STUB/s3/$src ]] && cp -a "$STUB/s3/$src/." "$dst" ;;
 esac
 SH
   cat >"$sb/bin/dig" <<'SH'
@@ -72,9 +78,27 @@ SH
   chmod +x "$sb/bin/"*
 }
 
+# with_content: the demo App takes its content from the assets bucket (prefix demo) and names maps
+# in mapcycle.txt/maps.ini; the bucket holds custom_a (+ a sound), stock_a is stock.
+with_content() {
+  local a=$sb/repo/servers/test-srv/apps/demo
+  printf 'prefix: demo\n' >"$a/content.yml"
+  printf 'stock_a\ncustom_a\n' >"$a/mapcycle.txt"
+  printf '; maps menu\n\nstock_a\ncustom_a Custom A\n' >"$a/maps.ini"
+  printf 'stock_a\n' >"$a/stock-maps.txt"
+  git -C "$sb/repo" add -A && git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qm content
+  mkdir -p "$sb/s3/test-assets/demo/maps" "$sb/s3/test-assets/demo/sound/x"
+  printf 'bsp' >"$sb/s3/test-assets/demo/maps/custom_a.bsp"
+  printf 'wav' >"$sb/s3/test-assets/demo/sound/x/a.wav"
+}
+add_map() {  # add_map <file> <line>: commit a line into the demo App's map list
+  printf '%s\n' "$2" >>"$sb/repo/servers/test-srv/apps/demo/$1"
+  git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qam "add map"
+}
+
 # run <script> <args...>: runs in the sandbox, sets $rc and $out
 run() {
-  out=$(cd "$sb/repo" && env STUB="$sb" PATH="$sb/bin:$PATH" XDG_RUNTIME_DIR="$sb" "$@" 2>&1 </dev/null)
+  out=$(cd "$sb/repo" && env STUB="$sb" HOME="$sb/home" XDG_CACHE_HOME="$sb/cache" PATH="$sb/bin:$PATH" XDG_RUNTIME_DIR="$sb" "$@" 2>&1 </dev/null)
   rc=$?
 }
 
@@ -175,6 +199,69 @@ touch "$sb/aws.fail"
 SKIP_AWS_CHECK=1 run scripts/deploy.sh test-srv demo
 check "SKIP_AWS_CHECK=1 deploys without AWS, with a loud warning" \
   eval 'succeeded && says "SKIP_AWS_CHECK=1: NOT checking" && [[ ! -e $sb/aws.log ]] && remote demo/rendered/game.cfg >/dev/null'
+rm -rf "$sb"
+
+# --- deploy: App content from the assets bucket -----------------------------------
+new_sandbox
+with_content
+run scripts/deploy.sh test-srv demo
+check "deploy syncs the App's bucket prefix into content/ on the Server" \
+  eval 'succeeded && grep -q "s3 sync s3://test-assets/demo/ " "$sb/aws.log" \
+        && remote demo/content/maps/custom_a.bsp >/dev/null && remote demo/content/sound/x/a.wav >/dev/null'
+check "content is synced exactly (deletes what left the bucket)" \
+  eval 'grep -E -- "--delete" "$sb/rsync.log" | grep -q "demo/content/"'
+check "syncing the App folder leaves content/ alone" \
+  eval 'grep -E "apps/demo/$" "$sb/rsync.log" | grep -q -- "--exclude=/content/"'
+rm -rf "$sb"
+
+new_sandbox
+run scripts/deploy.sh test-srv demo
+check "an App without content.yml doesn't touch the bucket" \
+  eval 'succeeded && ! grep -q "s3 sync" "$sb/aws.log" && [[ ! -e $sb/remote/opt/fun-servers/apps/demo/content ]]'
+rm -rf "$sb"
+
+new_sandbox
+with_content
+add_map mapcycle.txt de_missing
+run scripts/deploy.sh test-srv demo
+check "deploy refuses a map in mapcycle.txt that isn't in the content" \
+  eval 'refused && says "de_missing" && says "mapcycle.txt" && says "s3://test-assets/demo/maps/de_missing.bsp" && no_ssh'
+rm -rf "$sb"
+
+new_sandbox
+with_content
+add_map maps.ini "fy_gone Gone map"
+run scripts/deploy.sh test-srv demo
+check "deploy refuses a map in maps.ini that isn't in the content" \
+  eval 'refused && says "fy_gone" && says "maps.ini" && no_ssh'
+rm -rf "$sb"
+
+new_sandbox
+with_content
+touch "$sb/s3.fail"
+run scripts/deploy.sh test-srv demo
+check "deploy refuses when the content can't be fetched" \
+  eval 'refused && says "s3://test-assets/demo/" && no_ssh'
+rm -rf "$sb"
+
+# --- aws-assets-bucket-setup.sh ------------------------------------------------------
+new_sandbox
+run scripts/aws-assets-bucket-setup.sh test-srv
+check "bucket setup creates the Server's assets bucket in its region" \
+  eval 'succeeded && grep -q "create-bucket --bucket test-assets .*LocationConstraint=sa-east-1" "$sb/aws.log"'
+check "the bucket policy lets anyone read objects, nothing else" \
+  eval 'p=$(grep "put-bucket-policy" "$sb/aws.log") && grep -q "\"s3:GetObject\"" <<<"$p" && grep -q "arn:aws:s3:::test-assets/\*" <<<"$p" \
+        && ! grep -qE "s3:(List|Put|Delete)|s3:\*" <<<"$p"'
+check "ACLs stay off: public access only through the bucket policy" \
+  eval 'grep -q "put-public-access-block.*BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=false,RestrictPublicBuckets=false" "$sb/aws.log" \
+        && grep -q "put-bucket-ownership-controls.*BucketOwnerEnforced" "$sb/aws.log"'
+rm -rf "$sb"
+
+new_sandbox
+touch "$sb/bucket.exists"
+run scripts/aws-assets-bucket-setup.sh test-srv
+check "bucket setup rerun on an existing bucket only re-applies its settings" \
+  eval 'succeeded && ! grep -q "create-bucket " "$sb/aws.log" && grep -q "put-bucket-policy" "$sb/aws.log" && grep -q "put-bucket-versioning" "$sb/aws.log"'
 rm -rf "$sb"
 
 # --- server.sh status / stop ----------------------------------------------------------

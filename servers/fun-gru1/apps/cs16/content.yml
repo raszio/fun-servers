@@ -1,0 +1,6 @@
+# cs16 content: custom maps, sounds, sprites, overviews, skies. Not in the image: it lives in the Server's
+# fun assets bucket (assets_bucket in ../../server.yml, docs/adr/0004) under this prefix, mirroring the
+# cstrike/ game dir (maps/, sound/, ...). scripts/deploy.sh mirrors it to content/ on the Server and
+# compose.yml mounts that as cstrike_downloads, a directory HLDS searches after cstrike/.
+# Adding a map: docs/runbooks/app-content.md. Maps the image ships are listed in stock-maps.txt.
+prefix: cs16

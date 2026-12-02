@@ -16,6 +16,8 @@
 - `AMX_ADMIN_PASSWORD`: AMX admin password; put `setinfo _pw "<value>"` in your client's `autoexec.cfg`.
 - `ADMIN_STEAMID`: the Operator's SteamID (`STEAM_0:X:Y`, shown by `status` in the console). Starts as `REPLACE_ME`: no AMX admin until set.
 
+**Content** (maps, sounds): from the assets bucket, synced by the deploy. Adding a map: [App content](app-content.md). The first deploy of an App with content pushes all of it from the laptop (cs16: ~2.5 GB); later deploys send only changes.
+
 **Stop the Server**: `make stop HOST=fun-gru1` (asks first). Starting is always the n8n form.
 
 **No AWS credentials** (testing only): `SKIP_AWS_CHECK=1 make deploy ...` skips the instance and DNS checks with a loud warning. Check the SSH host by hand first.

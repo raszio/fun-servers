@@ -10,13 +10,36 @@ warn() { printf '!! %s\n' "$*" >&2; }
 die()  { printf '✗ %s\n' "$*" >&2; exit 1; }
 need() { local c; for c in "$@"; do command -v "$c" >/dev/null || die "missing tool: $c"; done; }
 
+# yml_get <file> <key> -> top-level scalar from a flat YAML file
+yml_get() {
+  local v
+  v=$(sed -n -E "s/^$2:[[:space:]]*\"?([^\"#[:space:]]+)\"?.*/\1/p" "$1" | head -n1)
+  [[ -n $v ]] || die "$1 has no '$2:'"
+  printf '%s\n' "$v"
+}
+
 # server_cfg <server> <key> -> top-level scalar from servers/<server>/server.yml
 server_cfg() {
-  local f=servers/$1/server.yml v
-  [[ -f $f ]] || die "no such Server: $f"
-  v=$(sed -n -E "s/^$2:[[:space:]]*\"?([^\"#[:space:]]+)\"?.*/\1/p" "$f" | head -n1)
-  [[ -n $v ]] || die "$f has no '$2:'"
-  printf '%s\n' "$v"
+  [[ -f servers/$1/server.yml ]] || die "no such Server: servers/$1/server.yml"
+  yml_get "servers/$1/server.yml" "$2"
+}
+
+# check_maps <app dir> <content dir> <content url> -> every map named in the App's mapcycle.txt or
+#   maps.ini must be <content dir>/maps/<map>.bsp or be listed in the App's stock-maps.txt (maps the
+#   image ships). Prints one line per missing map and fails if any is missing.
+check_maps() {
+  local app=$1 content=$2 url=$3 list m bad=0
+  for list in mapcycle.txt maps.ini; do
+    [[ -f $app/$list ]] || continue
+    while read -r m; do
+      [[ -f $content/maps/$m.bsp ]] && continue
+      [[ -f $app/stock-maps.txt ]] && grep -qxF -- "$m" "$app/stock-maps.txt" && continue
+      printf '✗ %s names map %s, but %s/maps/%s.bsp does not exist and it is not in stock-maps.txt\n' \
+        "$list" "$m" "$url" "$m" >&2
+      bad=1
+    done < <(sed -E 's#(//|;).*##' "$app/$list" | awk 'NF {print $1}')
+  done
+  return "$bad"
 }
 
 # apps_dir -> where Apps live on every Server (single source: ansible/group_vars/all.yml)
