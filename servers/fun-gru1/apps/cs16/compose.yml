@@ -12,7 +12,7 @@
 # - state/: bans (banned.cfg, listip.cfg: written by `writeid`/`writeip`) and AMX stats/vault. Lives only on the
 #   Server and in the private backups bucket (never git: bans hold player IPs). deploy.sh never syncs over it;
 #   it restores state/ from the bucket when empty. Backed up at shutdown and daily (Ansible role app_state).
-#   Single-file mounts: the image keeps other files (GeoIP.dat, lang/) in the same directories.
+#   Single-file mounts: the image keeps other files (GeoLite2-Country.mmdb, lang/) in the same directories.
 # - logs/: HLDS logs (server.cfg turns logging on); files older than 14 days are removed daily (Ansible).
 services:
   hlds:
