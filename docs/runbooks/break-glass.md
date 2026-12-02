@@ -22,15 +22,19 @@ Requirements: port 22 open to wherever you connect from. The console's browser c
   ssh ec2-user@<server>.davi.dev.br
   ```
 
-## 2. SSM Session Manager (not available yet)
+## 2. SSM Session Manager
 
-The `amazon-ssm-agent` package is installed and running on fun-gru1, but it can't register with Systems Manager: the instance has no IAM instance profile and Default Host Management Configuration isn't enabled in the account (the agent log says so every ~30 minutes). Until one of those is set up, this path doesn't work. Once it is (attach a role with `AmazonSSMManagedInstanceCore`), it needs no open port and no key:
+The Server's instance role (`<server>-server`, from `scripts/aws-server-role-setup.sh <server>`) carries `AmazonSSMManagedInstanceCore`, so the running `amazon-ssm-agent` registers with Systems Manager. No open port and no key needed; your laptop needs the AWS CLI's Session Manager plugin.
 
-```sh
-aws ssm start-session --target <instance-id>
-```
-
-Sessions start as `ssm-user`, which has sudo.
+1. Check the Server is registered (PingStatus `Online`):
+   ```sh
+   aws ssm describe-instance-information --region <region> --query 'InstanceInformationList[].[InstanceId,PingStatus]'
+   ```
+   Not listed? Re-run `scripts/aws-server-role-setup.sh <server>` (re-attaches the profile), then wait a few minutes: the agent retries on its own.
+2. ```sh
+   aws ssm start-session --region <region> --target <instance-id>
+   ```
+   Sessions start as `ssm-user`, which has sudo.
 
 ## 3. After getting in
 

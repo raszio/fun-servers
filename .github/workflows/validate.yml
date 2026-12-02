@@ -25,11 +25,14 @@ jobs:
       - name: deploy.sh / server.sh tests (stubbed AWS, DNS, SSH)
         run: scripts/test-deploy.sh
 
+      - name: fun-app-state tests (stubbed S3)
+        run: scripts/test-app-state.sh
+
       - name: yamllint
         run: pipx run yamllint --strict .
 
       - name: shellcheck
-        run: shellcheck -x -P scripts scripts/*.sh
+        run: shellcheck -x -P scripts scripts/*.sh ansible/roles/app_state/files/fun-app-state
 
       - name: ansible-lint
         working-directory: ansible

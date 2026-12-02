@@ -8,7 +8,7 @@ This repo is **public**: no secrets in plaintext, and no account IDs, instance I
 ansible/          provisioning + hardening (run from your laptop)
 templates/        skeletons for a new Server / App
 servers/<name>/   one folder per Server: server.yml, apps/<app>/
-scripts/          Operator scripts (laptop): deploy, status/stop, repo checks
+scripts/          Operator scripts (laptop): deploy, status/stop, AWS setup, repo checks
 docs/adr/         decisions
 docs/runbooks/    step-by-step procedures
 ```
@@ -30,7 +30,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 - **Deploys** are pushed from the Operator's laptop over SSH, only when the Operator runs them ([ADR 0001](docs/adr/0001-push-deploys-from-the-operator-laptop.md)), so a merge never restarts a game mid-match. There is no agent on the Server and no deploy repo.
 - **Secrets**: SOPS + age. `*.sops.env` files are encrypted for the operator and recovery keys only (`.sops.yaml`); Servers hold no age key. Edit with `sops <file>`.
 - **Start/stop**: a Server is mostly stopped and has no fixed IP. An n8n form starts it and points its DNS name at the new IP ([ADR 0003](docs/adr/0003-no-fixed-ip-started-on-demand.md)). Always use the DNS name.
-- **Storage**: a public fun assets bucket (fastdl content) and a private, versioned fun backups bucket (App state), never the business buckets ([ADR 0004](docs/adr/0004-public-assets-and-private-backups-buckets.md)).
+- **Storage**: a public fun assets bucket (fastdl content) and a private, versioned fun backups bucket (App state), never the business buckets ([ADR 0004](docs/adr/0004-public-assets-and-private-backups-buckets.md)). App state (cs16 bans and stats) lives in `state/` next to the App on the Server, is backed up at shutdown and daily, and is restored by deploy onto a rebuilt Server ([deploy runbook](docs/runbooks/deploy-app.md)).
 - **Rollback**: `git revert`, then deploy again.
 
 ## Servers
@@ -50,6 +50,6 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 Laptop tools: `git`, `sops`, `age`, `aws` CLI, `ansible` (+ `shellcheck`, `yamllint`, `ansible-lint` for `make lint`).
 
 1. **age keys.** The same operator and recovery keys as client-servers. Their public keys are already in `.sops.yaml`; your private working key is at `~/.config/sops/age/keys.txt`.
-2. **AWS.** An AWS CLI profile for the account the fun Servers run in ([ADR 0002](docs/adr/0002-existing-aws-root-account.md)). Account and instance IDs stay in that profile, never in this repo.
+2. **AWS.** An AWS CLI profile for the account the fun Servers run in ([ADR 0002](docs/adr/0002-existing-aws-root-account.md)). Account and instance IDs stay in that profile, never in this repo. Once (re-runnable): `scripts/aws-backups-bucket-setup.sh` (private backups bucket), then `scripts/aws-server-role-setup.sh <server>` per Server (instance role: its own backups prefix + SSM).
 3. **GitHub.** Branch protection on `main`: require the `validate` check.
 4. `make lint` before every commit.
