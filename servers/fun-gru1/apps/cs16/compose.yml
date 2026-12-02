@@ -1,0 +1,26 @@
+# App: cs16 (Counter-Strike 1.6, HLDS) on fun-gru1
+# - Deployed only by scripts/deploy.sh from the Operator's laptop (docs/adr/0001); don't edit on the Server.
+# - Project name = the folder on the Server: cs16, or deploy.sh --name for a side-by-side test (cs16-test).
+#   No top-level `name:` on purpose, so a hand-run `docker compose` in cs16-test/ can't act on project cs16.
+# - GAME_PORT: from the .env deploy.sh writes next to this file (--port); 27015 otherwise. HLDS binds the
+#   same port inside, so the server advertises the port players actually use. UDP only: RCON is UDP too.
+# - Secrets: rendered/ (server.cfg, users.ini) is written by deploy.sh from secrets.sops.env,
+#   dir 0700 / files 0600, owned by uid 1000 (the image's steam user).
+# - logs/: HLDS logs (server.cfg turns logging on); files older than 14 days are removed daily (Ansible).
+services:
+  hlds:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: ${GAME_PORT:-27015}
+      MAXPLAYERS: "12"
+    ports:
+      - "${GAME_PORT:-27015}:${GAME_PORT:-27015}/udp"
+    volumes:
+      - ./rendered/server.cfg:/home/steam/cstrike/cstrike/server.cfg:ro
+      - ./rendered/users.ini:/home/steam/cstrike/cstrike/addons/amxmodx/configs/users.ini:ro
+      - ./logs:/home/steam/cstrike/cstrike/logs
+    deploy:
+      resources:
+        limits:
+          memory: 384m

@@ -8,12 +8,12 @@ This repo is **public**: no secrets in plaintext, and no account IDs, instance I
 ansible/          provisioning + hardening (run from your laptop)
 templates/        skeletons for a new Server / App
 servers/<name>/   one folder per Server: server.yml, apps/<app>/
-scripts/          Operator scripts (laptop): repo checks, AWS setup
+scripts/          Operator scripts (laptop): deploy, status/stop, repo checks
 docs/adr/         decisions
 docs/runbooks/    step-by-step procedures
 ```
 
-Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/provision-server.md)); no App is deployed from it yet. The current cs16 server still runs from the legacy root files (`deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`), which stay until cutover.
+Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/provision-server.md)) and Apps are deployed from it with `make deploy` ([runbook](docs/runbooks/deploy-app.md)). Until cutover, the cs16 App from this repo runs side by side as `cs16-test` on port 27016, while the legacy server (root files `deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`) keeps serving players on 27015.
 
 ## How it works
 
@@ -37,11 +37,12 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 
 | Server | Where | DNS | Apps |
 |---|---|---|---|
-| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (not yet migrated) |
+| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (legacy on 27015; from this repo on 27016 until cutover) |
 
 ## Runbooks
 
 - [Provision a Server](docs/runbooks/provision-server.md)
+- [Deploy an App, status, stop](docs/runbooks/deploy-app.md)
 
 ## First-time setup
 

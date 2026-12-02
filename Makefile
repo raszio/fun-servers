@@ -3,7 +3,7 @@
 # a Server's own DNS name doesn't point at it yet.
 ANSIBLE = cd ansible && ansible-playbook --limit $(HOST) $(ARGS)
 
-.PHONY: help deps bootstrap provision check verify lint
+.PHONY: help deps bootstrap provision check verify deploy status stop lint
 help:
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
 
@@ -26,9 +26,27 @@ verify: ## Assert on the Server that provisioning holds: make verify HOST=fun-gr
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
 	$(ANSIBLE) playbooks/verify.yml
 
+# SSH_HOST overrides the name deploy/status SSH to (and check DNS of) while the Server's own DNS name
+# doesn't point at it yet. DEPLOY_ARGS passes options to scripts/deploy.sh. Side-by-side test (issue #3):
+#   make deploy HOST=fun-gru1 APP=cs16 SSH_HOST=cs.davi.dev.br DEPLOY_ARGS="--name cs16-test --port 27016"
+HOST_OPT = $(if $(SSH_HOST),--host $(SSH_HOST))
+deploy: ## Deploy an App from git (HEAD): make deploy HOST=fun-gru1 APP=cs16
+	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
+	@test -n "$(APP)" || (echo "APP=... required" && exit 1)
+	scripts/deploy.sh $(HOST_OPT) $(DEPLOY_ARGS) $(HOST) $(APP)
+
+status: ## Instance state, DNS and containers: make status HOST=fun-gru1
+	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
+	scripts/server.sh status $(HOST_OPT) $(HOST)
+
+stop: ## Stop the instance (asks first). Start is the n8n form: make stop HOST=fun-gru1
+	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
+	scripts/server.sh stop $(HOST)
+
 lint: ## Same checks as CI (needs shellcheck, yamllint, ansible-lint)
 	scripts/check-repo.sh
 	scripts/test-check-repo.sh
+	scripts/test-deploy.sh
 	yamllint --strict .
 	shellcheck -x -P scripts scripts/*.sh
 	cd ansible && ansible-lint --project-dir . playbooks/site.yml playbooks/verify.yml

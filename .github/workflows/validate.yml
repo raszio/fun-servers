@@ -22,6 +22,9 @@ jobs:
       - name: check-repo tests (fixtures must be rejected)
         run: scripts/test-check-repo.sh
 
+      - name: deploy.sh / server.sh tests (stubbed AWS, DNS, SSH)
+        run: scripts/test-deploy.sh
+
       - name: yamllint
         run: pipx run yamllint --strict .
 

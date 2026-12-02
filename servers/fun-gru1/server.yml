@@ -9,6 +9,7 @@ os: amazon-linux-2023
 dns: fun-gru1.davi.dev.br    # Cloudflare record, rewritten on every start (docs/adr/0003)
 ip: none                     # no Elastic IP: the public IP changes on every start (docs/adr/0003)
 start: n8n-form              # mostly stopped; the Operator's n8n form starts it and updates DNS
+aws_name_tag: fun-gru1       # EC2 Name tag: scripts/deploy.sh and server.sh find the instance by it (never by ID)
 backups: true                # App state goes to the private fun backups bucket (docs/adr/0004)
 
 # Expected security group rules (applied by hand in the AWS console; keep this list in sync).
@@ -16,4 +17,5 @@ backups: true                # App state goes to the private fun backups bucket 
 firewall:
   - {port: 22, proto: tcp, source: "OPERATOR_IPS"}
   - {port: 27015, proto: udp, source: any}   # HLDS game traffic
-  - {port: 27015, proto: tcp, source: any}   # HLDS RCON / server queries
+  - {port: 27015, proto: tcp, source: any}   # legacy container only (HLDS doesn't use TCP); drop at cutover (#7)
+  - {port: 27016, proto: udp, source: any}   # side-by-side test deploy (cs16-test, issue #3); drop at cutover (#7)
