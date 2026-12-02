@@ -1,4 +1,4 @@
-# Upgrade cs16 to ReHLDS: trial on a test port, then switch (issue #10)
+# Upgrade cs16 to ReHLDS: trial on a test port, then switch (issue #14, spec #10)
 
 Runs the upgraded `cs16` image ([ADR 0006](../adr/0006-upgrade-cs16-to-rehlds-stack.md)) as `cs16-test` on UDP 27016, next to the live `cs16` on 27015, checks it, then switches `cs16`. Players on 27015 notice nothing until step 6. RCON commands: client console, after `rcon_password "<RCON_PASSWORD>"` ([Deploy an App](deploy-app.md)). Server commands: `ssh raszio@fun-gru1.davi.dev.br`.
 
@@ -45,16 +45,25 @@ A fix to the image: commit, repeat step 4.1 (state stays).
 2. Steam: the Operator joins with Steam. `rcon status` shows a real `STEAM_0:X:Y`.
 3. Non-Steam: a friend joins with each client from step 1.1 (protocol 48, and 47 if used). `rcon status` twice, with a reconnect between: the same ID both times.
 4. AMX admin: with `setinfo _pw "<AMX_ADMIN_PASSWORD>"`, `amxmodmenu` opens, kick a bot from it, `amx_map de_dust2` changes map. Then `setinfo _pw ""`, `retry`: `amxmodmenu` → no access.
-5. Stats: `say /rank` and `say /top15` list existing Steam players. `rcon changelevel de_dust2`, then on the Server `sudo ls -l /opt/fun-servers/apps/cs16-test/state/csstats.dat` (new mtime). `docker compose -p cs16-test restart` in `/opt/fun-servers/apps/cs16-test`, rejoin, `say /top15` still lists them. At round end the `statsx` HUD shows.
+5. Stats:
+   1. `say /top15` → lists existing Steam players. `say /rank` → a rank. Round end → `statsx` HUD.
+   2. `rcon changelevel de_dust2`.
+   3. Server: `sudo ls -l /opt/fun-servers/apps/cs16-test/state/csstats.dat` → mtime is now.
+   4. Server: `cd /opt/fun-servers/apps/cs16-test && docker compose -p cs16-test restart`.
+   5. Rejoin, `say /top15` → same players.
 6. Map vote: `rcon mp_timelimit 3` → the `mapchooser` vote comes up before the end. `amx_votemap de_inferno` starts a vote. `amx_mapmenu` lists `maps.ini`. `say nextmap` and `say timeleft` answer correctly.
 7. Bots: `rcon pb add` (YaPB: `rcon yb add`) a few times, both teams. Bots buy, follow waypoints, plant and defuse. Three `rcon changelevel <map>`: no crash (`make status HOST=fun-gru1`, `docker logs cs16-test-hlds-1`).
 8. Fastdl: delete `cstrike_downloads/maps/35hp_2.bsp` from a client, `rcon changelevel 35hp_2`, join: it downloads fast, over HTTP from `sv_downloadurl`.
 9. Bans: `rcon banid 0 <unused STEAM_0:X:Y>`, `rcon writeid`; `rcon addip 0 <unused IP>`, `rcon writeip`. Server: `sudo cat /opt/fun-servers/apps/cs16-test/state/banned.cfg /opt/fun-servers/apps/cs16-test/state/listip.cfg` shows both. Undo: `rcon removeid <same ID>`, `rcon removeip <unused IP>`, `rcon writeid`, `rcon writeip`.
 10. Memory: Server, `docker stats --no-stream cs16-test-hlds-1` with bots in → well under the 384 MiB limit.
 
-**PODBot fails check 1 or 7** (not `RUN`, bots don't buy/move/plant, crash on changelevel): switch to YaPB (Operator decision, ADR 0006). Change the image to YaPB 4.4.957 instead of PODBot, commit, step 4.1, redo checks 1 and 7 with `yb add`. Note the outcome on #10.
+**PODBot fails check 1 or 7** (not `RUN`, bots don't buy/move/plant, crash on changelevel):
+1. `gh issue create -R raszio/fun-servers -t "cs16: swap PODBot for YaPB 4.4.957 (ADR 0006)" -b "PODBot failed check 5.<n> of the upgrade trial (#14): <what happened>"`
+2. Stop here. Leave `cs16-test` up; the live `cs16` is untouched. Resume at step 4.1 once that issue is merged.
 
-**AMX Mod X 1.10 fails a check**: pin 1.9.0.5303 instead (ADR 0006), step 4.1, redo the checklist.
+**AMX Mod X 1.10 fails a check**:
+1. `gh issue create -R raszio/fun-servers -t "cs16: pin AMX Mod X 1.9.0.5303 (ADR 0006)" -b "AMX Mod X 1.10 failed check 5.<n> of the upgrade trial (#14): <what happened>"`
+2. Stop here, as above. Resume at step 4.1, full checklist.
 
 ## 6. Switch cs16 on 27015
 
