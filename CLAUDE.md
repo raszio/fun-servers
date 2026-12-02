@@ -13,7 +13,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues for raszio/cs16-server (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues for raszio/fun-servers (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
