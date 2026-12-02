@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/server.sh status|stop [--host <ssh name>] [--yes] <server>
+# scripts/server.sh status|stop [--ssh-name <dns name>] [--yes] <server>
 #   status -> EC2 instance state + public IP, whether DNS points at it, and the containers running there.
 #             Works without AWS credentials (skips the instance part, says so).
 #   stop   -> stops the EC2 instance (found by its Name tag, never a hard-coded ID). Asks first unless --yes.
@@ -8,19 +8,19 @@
 source "$(dirname "$0")/lib.sh"
 need aws dig ssh
 
-[[ $# -ge 1 ]] || die "usage: scripts/server.sh status|stop [--host <ssh name>] [--yes] <server>"
+usage="usage: scripts/server.sh status|stop [--ssh-name <dns name>] [--yes] <server>"
+[[ $# -ge 1 ]] || die "$usage"
 cmd=$1; shift
-host='' yes=0
+host='' yes=0 server=''
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --host) host=$2; shift 2 ;;
+    --ssh-name) [[ -n ${2:-} ]] || die "$1 needs a value. $usage"; host=$2; shift 2 ;;
     --yes) yes=1; shift ;;
-    -*) die "unknown option $1" ;;
-    *) break ;;
+    -*) die "unknown option $1. $usage" ;;
+    *) [[ -z $server ]] || die "$usage"; server=$1; shift ;;
   esac
 done
-[[ $# -eq 1 ]] || die "usage: scripts/server.sh status|stop [--host <ssh name>] [--yes] <server>"
-server=$1
+[[ -n $server ]] || die "$usage"
 host=${host:-$(server_cfg "$server" dns)}
 
 case $cmd in

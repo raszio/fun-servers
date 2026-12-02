@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# scripts/deploy.sh [--name <project>] [--port <udp port>] [--host <ssh name>] <server> <app>
+# scripts/deploy.sh [--name <project>] [--port <udp port>] [--ssh-name <dns name>] <server> <app>
 #   -> brings servers/<server>/apps/<app>/ up on the Server, exactly as committed (HEAD), via SSH (docs/adr/0001).
 # - Refuses unless the Server's EC2 instance (Name tag = aws_name_tag in server.yml) is running and the
 #   name we SSH to resolves to its current public IP (docs/adr/0003). SKIP_AWS_CHECK=1 skips this: testing only.
 # - Decrypts secrets.sops.env on this laptop into a 0700 temp dir (removed on exit), renders every
 #   *.template, and ships the results to <app dir>/rendered/ on the Server (dir 0700, files 0600,
 #   owned by uid 1000 = the container user). Plaintext never touches the repo tree.
+# - Recreates the App's containers when rendered/ changed: compose mounts single rendered files, which stay
+#   pinned to the old file, and compose itself sees no change. The decision: the sha256 of rendered/ differs
+#   from <app dir>/.rendered.sha256 (written after each successful `up`), or, with no hash stored yet,
+#   rsync changed a file in rendered/. A deploy that failed before `up` is caught by the next one.
 # - --name: compose project and folder on the Server (default: <app>), for a side-by-side test deploy.
-#   --port: written as GAME_PORT to <app dir>/.env for compose. --host: SSH/DNS name override while
-#   the Server's own DNS name doesn't point at it yet (docs/runbooks/deploy-app.md).
+#   --port: written as GAME_PORT to <app dir>/.env for compose. --ssh-name: name to SSH to instead of the
+#   Server's own DNS name, while that doesn't point at it yet (docs/runbooks/deploy-app.md).
 # - App content (docs/runbooks/app-content.md): if the App has content.yml, syncs s3://<assets_bucket
 #   from server.yml>/<prefix>/ into a cache on this laptop, refuses if a map named in mapcycle.txt or
 #   maps.ini is neither in that content nor in stock-maps.txt, then rsyncs it to <app dir>/content/ on
@@ -21,18 +25,20 @@
 source "$(dirname "$0")/lib.sh"
 need aws dig sops ssh rsync git python3 tar
 
-name='' port='' host=''
+usage="usage: scripts/deploy.sh [--name <project>] [--port <udp port>] [--ssh-name <dns name>] <server> <app>"
+name='' port='' host='' args=()
 while [[ $# -gt 0 ]]; do
   case $1 in
+    --name|--port|--ssh-name) [[ -n ${2:-} ]] || die "$1 needs a value. $usage" ;;&
     --name) name=$2; shift 2 ;;
     --port) port=$2; shift 2 ;;
-    --host) host=$2; shift 2 ;;
-    -*) die "unknown option $1" ;;
-    *) break ;;
+    --ssh-name) host=$2; shift 2 ;;
+    -*) die "unknown option $1. $usage" ;;
+    *) args+=("$1"); shift ;;
   esac
 done
-[[ $# -eq 2 ]] || die "usage: scripts/deploy.sh [--name <project>] [--port <udp port>] [--host <ssh name>] <server> <app>"
-server=$1 app=$2
+[[ ${#args[@]} -eq 2 ]] || die "$usage"
+server=${args[0]} app=${args[1]}
 src=servers/$server/apps/$app
 [[ -d $src ]] || die "no such App: $src"
 name=${name:-$app}
@@ -59,6 +65,8 @@ else
   : >"$work/secrets.env"
 fi
 render_templates "$work/secrets.env" "$work/app" "$work/rendered" || die "rendering failed: nothing was sent to $host"
+rendered_hash=$(cd "$work/rendered" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum)
+rendered_hash=${rendered_hash%% *}
 find "$work/app" -name '*.template' -delete
 rm -f "$work/app/secrets.sops.env"
 [[ -z $port ]] || printf 'GAME_PORT=%s\n' "$port" >"$work/app/.env"
@@ -80,18 +88,24 @@ fi
 
 log "syncing $src@$(git rev-parse --short HEAD) to $target:$dir"
 rsync -rlt --delete --chmod=D0755,F0644 --exclude=/rendered/ --exclude=/logs/ --exclude=/state/ --exclude=/content/ \
+  --exclude=/.rendered.sha256 \
   "$work/app/" "$target:$dir/"
 if [[ -n $content ]]; then
   log "syncing App content to $target:$dir/content/"
   rsync -rlt --delete --chmod=D0755,F0644 "$content/" "$target:$dir/content/"
 fi
-rsync -rlt --delete --rsync-path="sudo rsync" --chown=1000:1000 --chmod=D0700,F0600 \
-  "$work/rendered/" "$target:$dir/rendered/"
+# --checksum: an unchanged file keeps its inode (what a running container's single-file mount still sees).
+# -p with --chown/--chmod: owner and mode are (re)set on every file, changed or not.
+rendered_changes=$(rsync -rltp --checksum --itemize-changes --delete --rsync-path="sudo rsync" \
+  --chown=1000:1000 --chmod=D0700,F0600 "$work/rendered/" "$target:$dir/rendered/") \
+  || die "couldn't sync rendered/ to $host"
+rendered_synced=0
+grep -qE '^(<f|\*deleting)' <<<"$rendered_changes" && rendered_synced=1
 
 log "docker compose up (project $name)"
-ssh "$target" bash -s -- "$name" "$dir" "${state_files[@]}" <<'REMOTE'
+ssh "$target" bash -s -- "$name" "$dir" "$rendered_hash" "$rendered_synced" "${state_files[@]}" <<'REMOTE'
 set -euo pipefail
-name=$1 dir=$2; shift 2
+name=$1 dir=$2 rendered_hash=$3 rendered_synced=$4; shift 4
 cd "$dir"
 exec 9>"/tmp/fun-deploy-$name.lock"
 flock -n 9 || { echo "✗ another deploy of $name is running" >&2; exit 1; }
@@ -100,15 +114,21 @@ foreign=$(docker ps -a --filter "label=com.docker.compose.project=$name" \
   --format '{{.Names}} {{.Label "com.docker.compose.project.working_dir"}}' | awk -v d="$dir" '$2 != d {print $1}')
 [[ -z $foreign ]] || { echo "✗ compose project $name has containers not deployed from $dir: $foreign. Refusing; use --name for a side-by-side deploy." >&2; exit 1; }
 sudo install -d -o 1000 -g 1000 -m 0750 logs
-sudo chown -R 1000:1000 rendered
-sudo chmod 0700 rendered
 # State: restore from the backups bucket if empty, create missing files (else compose makes them dirs)
 if [[ $# -gt 0 ]]; then
   command -v fun-app-state >/dev/null || { echo "✗ fun-app-state missing on this Server: run make provision first" >&2; exit 1; }
   sudo fun-app-state restore "$name" "$@"
 fi
 docker compose -p "$name" config -q
-docker compose -p "$name" up -d --build --remove-orphans
+# rendered/ is mounted file by file: a container keeps the file it started with, so recreate when it changed.
+deployed_hash=$(cat .rendered.sha256 2>/dev/null || true)
+recreate=()
+if [[ -n $deployed_hash && $deployed_hash != "$rendered_hash" ]] || [[ -z $deployed_hash && $rendered_synced == 1 ]]; then
+  echo "rendered/ changed since the last deploy: recreating the containers"
+  recreate=(--force-recreate)
+fi
+docker compose -p "$name" up -d --build --remove-orphans "${recreate[@]}"
+printf '%s\n' "$rendered_hash" >.rendered.sha256
 docker compose -p "$name" ps
 REMOTE
 log "deployed $app to $server as $name${port:+ on port $port}"

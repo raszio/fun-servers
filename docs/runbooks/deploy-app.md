@@ -4,10 +4,11 @@
 
 1. Laptop has AWS credentials for the fun account: `aws sts get-caller-identity`.
 2. Start the Server with the n8n form. `make status HOST=fun-gru1` must show `running` and `DNS ok` (`fun-gru1.davi.dev.br`, the Server's own record).
-   `DNS stale` right after a start: wait a minute (TTL 60) and retry. Still stale: the n8n form didn't update the record; never override the host to get past it.
+   `DNS stale` right after a start: wait a minute (TTL 60) and retry. Still stale: the n8n form didn't update the record; never override the name (`SSH_NAME=...`) to get past it. `SSH_NAME` is only for a Server whose own record doesn't exist yet or is broken (break-glass).
 3. Commit your change (uncommitted edits are not deployed).
 4. `make deploy HOST=fun-gru1 APP=cs16`
    Side by side with the running App, on a test port: `DEPLOY_ARGS="--name cs16-test --port 27016"`.
+   A deploy recreates the container (players are dropped, ~20 s) only when something it runs changed: the image, `compose.yml`, or a rendered file (`rendered/`, from secrets and `*.template`). The deploy prints `rendered/ changed since the last deploy: recreating the containers` in that last case. Content changes never recreate it: `content/` is a directory mount, and `changelevel` picks new files up.
 5. Check: `make status HOST=fun-gru1` lists the container `Up`; join `<dns name>:<port>` from the game.
 6. Rollback: `git revert <commit>`, then step 4 again.
 
@@ -15,6 +16,8 @@
 - `RCON_PASSWORD`: RCON (`rcon_password "<value>"` in the client console, then `rcon status`).
 - `AMX_ADMIN_PASSWORD`: AMX admin password; put `setinfo _pw "<value>"` in your client's `autoexec.cfg`.
 - `ADMIN_STEAMID`: the Operator's SteamID (`STEAM_0:X:Y`, shown by `status` in the console). Starts as `REPLACE_ME`: no AMX admin until set.
+
+**Rendered files and ownership.** `rendered/` (dir 0700, files 0600) and `state/` on the Server are owned by uid 1000, the image's `steam` user, so the container can read them and nobody else can. On the Amazon Linux host uid 1000 is `ec2-user`, the break-glass user that EC2 Instance Connect logs in as ([Break-glass access](break-glass.md)), so `ls -l` shows `ec2-user` as owner. That is acceptable: `ec2-user` has no SSH key of its own (`ssh_locked_users`), only Instance Connect's short-lived key, and anyone who gets in that way also has passwordless sudo, so they could read the files anyway. Don't "fix" it by chowning to `raszio` or root: the container would lose access. To read a secret on the Server use `sudo cat <apps dir>/<app>/rendered/<file>`. The hash of the last deployed `rendered/` is `<apps dir>/<app>/.rendered.sha256`. Deleting it is harmless: the next deploy then recreates only if a rendered file actually changed.
 
 **Content** (maps, sounds): from the assets bucket, synced by the deploy. Adding a map: [App content](app-content.md). The first deploy of an App with content pushes all of it from the laptop (cs16: ~2.5 GB); later deploys send only changes.
 

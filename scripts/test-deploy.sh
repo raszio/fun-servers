@@ -59,23 +59,61 @@ SH
 echo "$*" >>"$STUB/sops.log"
 cat "$STUB/secrets.plain"
 SH
-  # ssh: record the call and the script it was fed; print a canned answer
+  # ssh: record the call and the script it was fed. `ssh <target> bash -s -- <name> <dir> ...` (deploy's
+  # remote part) really runs, in $STUB/remote<dir>, with docker/sudo/flock stubbed; else print a canned answer.
   cat >"$sb/bin/ssh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB/ssh.log"
-[[ -t 0 ]] || cat >>"$STUB/ssh.stdin"
+rm -f "$STUB/ssh.script"
+[[ -t 0 ]] || { cat >"$STUB/ssh.script"; cat "$STUB/ssh.script" >>"$STUB/ssh.stdin"; }
+args=("$@")
+if [[ ${args[1]:-} == bash && ${args[3]:-} == -- ]]; then
+  a=("${args[@]:4}"); a[1]=$STUB/remote${a[1]}
+  PATH="$STUB/remote-bin:$PATH" bash -s -- "${a[@]}" <"$STUB/ssh.script"
+  exit
+fi
 [[ -e $STUB/ssh.out ]] && cat "$STUB/ssh.out"
 exit 0
 SH
-  # rsync: record flags, copy SRC/ into $STUB/remote/<path of host:path>
+  # rsync: record flags, copy SRC/ into $STUB/remote/<path of host:path>. With --itemize-changes (rendered/),
+  # mirror like --checksum --delete does and print what changed the way rsync does (<f... / *deleting).
   cat >"$sb/bin/rsync" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB/rsync.log"
-args=("$@"); src=${args[-2]}; dst=${args[-1]#*:}
-mkdir -p "$STUB/remote$dst"
-cp -a "$src/." "$STUB/remote$dst"
+args=("$@"); src=${args[-2]}; dst=$STUB/remote${args[-1]#*:}
+mkdir -p "$dst"
+if [[ " $* " == *" --itemize-changes "* ]]; then
+  for f in "$dst"/*; do [[ -e $f && ! -e $src/${f##*/} ]] && { echo "*deleting   ${f##*/}"; rm -f "$f"; }; done
+  for f in "$src"/*; do
+    [[ -e $f ]] || continue
+    cmp -s "$f" "$dst/${f##*/}" && continue
+    echo "<f+++++++++ ${f##*/}"; cp -a "$f" "$dst/"
+  done
+  exit 0
+fi
+cp -a "$src/." "$dst"
 SH
-  chmod +x "$sb/bin/"*
+  # The Server's side of deploy: docker logs its calls (compose up fails while $STUB/up.fail exists),
+  # sudo runs the command unprivileged (install: just the dir), flock always gets the lock.
+  mkdir -p "$sb/remote-bin"
+  cat >"$sb/remote-bin/docker" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB/docker.log"
+[[ " $* " == *" up "* && -e $STUB/up.fail ]] && { echo "compose up failed" >&2; exit 1; }
+exit 0
+SH
+  cat >"$sb/remote-bin/sudo" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB/sudo.log"
+case $1 in
+  install) mkdir -p "${@: -1}" ;;
+  fun-app-state) ;;
+  *) "$@" ;;
+esac
+SH
+  printf '#!/bin/sh\nexit 0\n' >"$sb/remote-bin/flock"
+  printf '#!/bin/sh\nexit 0\n' >"$sb/remote-bin/fun-app-state"
+  chmod +x "$sb/bin/"* "$sb/remote-bin/"*
 }
 
 # with_content: the demo App takes its content from the assets bucket (prefix demo) and names maps
@@ -112,6 +150,10 @@ refused()   { [[ $rc -ne 0 ]]; }
 succeeded() { [[ $rc -eq 0 ]]; }
 says()      { grep -qiE -- "$1" <<<"$out"; }
 no_ssh()    { [[ ! -e $sb/ssh.log && ! -e $sb/rsync.log ]]; }
+usage()     { says "usage: scripts/(deploy|server)\\.sh" && ! says "unbound variable"; }
+last_up()   { grep " up " "$sb/docker.log" | tail -n1; }
+recreated() { last_up | grep -q -- "--force-recreate"; }
+secret()    { printf 'RCON_PASSWORD=%s\nAMX_ADMIN_PASSWORD=amx-new-2\nADMIN_STEAMID=STEAM_0:1:42\n' "$1" >"$sb/secrets.plain"; }
 remote()    { cat "$sb/remote/opt/fun-servers/apps/$1" 2>/dev/null; }
 
 # --- deploy: preflight ----------------------------------------------------------
@@ -144,8 +186,8 @@ check "deploy refuses when AWS can't be asked" \
 rm -rf "$sb"
 
 new_sandbox
-run scripts/deploy.sh --host other.example.test test-srv demo
-check "--host checks DNS of the name it will SSH to" \
+run scripts/deploy.sh --ssh-name other.example.test test-srv demo
+check "--ssh-name checks DNS of the name it will SSH to" \
   eval 'grep -q "other.example.test" "$sb/dig.log" && ! grep -q "test-srv.example.test" "$sb/dig.log"'
 rm -rf "$sb"
 
@@ -155,8 +197,9 @@ run scripts/deploy.sh test-srv demo
 check "deploy renders secrets into the App's templates" \
   eval 'succeeded && remote demo/rendered/game.cfg | grep -qx "rcon_password \"rcon-new-1\"" \
         && remote demo/rendered/users.ini | grep -qx "\"STEAM_0:1:42\" \"amx-new-2\" \"abcdefghijklmnopqrstu\" \"c\""'
-check "rendered files are shipped owner-only to the container user" \
-  eval 'grep -- "rendered" "$sb/rsync.log" | grep -q -- "--chmod=D0700,F0600" && grep -- "rendered" "$sb/rsync.log" | grep -q -- "--chown=1000:1000"'
+check "rendered files are shipped owner-only to the container user, changed or not" \
+  eval 'r=$(grep -- "rendered" "$sb/rsync.log") && grep -q -- "--chmod=D0700,F0600" <<<"$r" && grep -q -- "--chown=1000:1000" <<<"$r" \
+        && grep -qE -- "-[a-z]*p[a-z]* " <<<"$r" && grep -q -- "--checksum" <<<"$r"'
 check "App files are synced without the encrypted secrets or templates" \
   eval 'remote demo/compose.yml >/dev/null && [[ ! -e $sb/remote/opt/fun-servers/apps/demo/secrets.sops.env && ! -e $sb/remote/opt/fun-servers/apps/demo/game.cfg.template ]]'
 check "no plaintext secret is left on the laptop" \
@@ -170,6 +213,55 @@ run scripts/deploy.sh --name demo-test --port 27016 test-srv demo
 check "--name/--port deploy side by side in their own folder and port" \
   eval 'succeeded && remote demo-test/.env | grep -qx "GAME_PORT=27016" && remote demo-test/rendered/game.cfg >/dev/null \
         && grep -qE "(^| )demo-test( |$)" "$sb/ssh.log"'
+rm -rf "$sb"
+
+# --- deploy/server.sh: option errors -------------------------------------------------
+for opt in --name --port --ssh-name; do
+  new_sandbox
+  run scripts/deploy.sh test-srv demo "$opt"
+  check "deploy with $opt last and no value prints usage" eval 'refused && says "$opt needs a value" && usage && no_ssh'
+  rm -rf "$sb"
+done
+new_sandbox
+run scripts/server.sh status test-srv --ssh-name
+check "server.sh with --ssh-name last and no value prints usage" eval 'refused && says "needs a value" && usage'
+rm -rf "$sb"
+
+# --- deploy: recreate when rendered/ changed (single-file mounts keep the old file) ---------
+new_sandbox
+run scripts/deploy.sh test-srv demo
+check "a first deploy brings the App up" eval 'succeeded && last_up >/dev/null'
+run scripts/deploy.sh test-srv demo
+check "a deploy with unchanged rendered files doesn't recreate the container" eval 'succeeded && last_up >/dev/null && ! recreated && ! says "recreating"'
+secret rcon-new-2
+run scripts/deploy.sh test-srv demo
+check "a deploy that changes a rendered file recreates the container" \
+  eval 'succeeded && recreated && says "rendered/ changed" && remote demo/rendered/game.cfg | grep -q rcon-new-2'
+run scripts/deploy.sh test-srv demo
+check "the deploy after that doesn't recreate again" eval 'succeeded && ! recreated'
+rm -rf "$sb"
+
+new_sandbox
+run scripts/deploy.sh test-srv demo
+secret rcon-new-2; touch "$sb/up.fail"
+run scripts/deploy.sh test-srv demo
+check "a failed compose up fails the deploy" eval 'refused'
+rm "$sb/up.fail"
+run scripts/deploy.sh test-srv demo
+check "a rendered change whose deploy failed at compose up recreates on the next deploy" eval 'succeeded && recreated'
+rm -rf "$sb"
+
+new_sandbox  # an App deployed before rendered/ was hashed: no .rendered.sha256 on the Server yet
+run scripts/deploy.sh test-srv demo
+rm -f "$sb/remote/opt/fun-servers/apps/demo/.rendered.sha256"
+run scripts/deploy.sh test-srv demo
+check "no stored hash and identical rendered files: no recreate" eval 'succeeded && last_up >/dev/null && ! recreated'
+check "the hash is stored for the next deploy, and the App sync leaves it alone" \
+  eval '[[ -s $sb/remote/opt/fun-servers/apps/demo/.rendered.sha256 ]] && grep -E "apps/demo/$" "$sb/rsync.log" | grep -q -- "--exclude=/.rendered.sha256"'
+rm -f "$sb/remote/opt/fun-servers/apps/demo/.rendered.sha256"
+secret rcon-new-2
+run scripts/deploy.sh test-srv demo
+check "no stored hash and a changed rendered file: recreate" eval 'succeeded && recreated'
 rm -rf "$sb"
 
 # --- deploy: App state (issue #6) ------------------------------------------------------

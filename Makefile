@@ -27,10 +27,12 @@ verify: ## Assert on the Server that provisioning holds: make verify HOST=fun-gr
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
 	$(ANSIBLE) playbooks/verify.yml
 
-# deploy/status SSH to the Server's own DNS name (dns: in server.yml). SSH_HOST overrides it: an escape
-# hatch for a broken record, not the normal path. DEPLOY_ARGS passes options to scripts/deploy.sh, e.g. a
-# side-by-side test: make deploy HOST=fun-gru1 APP=cs16 DEPLOY_ARGS="--name cs16-test --port 27016"
-HOST_OPT = $(if $(SSH_HOST),--host $(SSH_HOST))
+# deploy/status SSH to the Server's own DNS name (dns: in server.yml). SSH_NAME overrides it: an escape
+# hatch for a broken record, not the normal path (SSH_HOST, its old name, still works). DEPLOY_ARGS passes
+# options to scripts/deploy.sh, e.g. a side-by-side test:
+#   make deploy HOST=fun-gru1 APP=cs16 DEPLOY_ARGS="--name cs16-test --port 27016"
+SSH_NAME ?= $(SSH_HOST)
+HOST_OPT = $(if $(SSH_NAME),--ssh-name $(SSH_NAME))
 deploy: ## Deploy an App from git (HEAD): make deploy HOST=fun-gru1 APP=cs16
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
 	@test -n "$(APP)" || (echo "APP=... required" && exit 1)
