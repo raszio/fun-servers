@@ -1,6 +1,8 @@
 # Cutover: cs.davi.dev.br to the repo-managed cs16 App (issue #7)
 
-One-off. Moves players from the hand-made legacy container `cs16_dedicated` (compose project `cs16`, dir `/home/ec2-user/cs16`) to the `cs16` App deployed from this repo, on the same port (UDP 27015). Downtime is the gap between stopping the old container and the new one answering, about a minute when everything below is prepared first.
+**Done 2026-12-02, about 50 s of downtime.** One-off, kept as a record and for the rollback and cleanup notes. Moved players from the hand-made legacy container `cs16_dedicated` (compose project `cs16`, dir `/home/ec2-user/cs16`) to the `cs16` App deployed from this repo, on the same port (UDP 27015). Downtime is the gap between stopping the old container and the new one answering.
+
+Outcome: the legacy container was removed after a `docker commit` snapshot (`cs16-legacy:cutover`); the `cs16` App from this repo serves UDP 27015; `cs` is a CNAME to `fun-gru1` (DNS only) and the n8n start form updates `fun-gru1`; stop/start via n8n verified. In step 3 the original `sudo chown ... "$s"/*` failed: the glob expanded as `raszio`, who can't read the 0700 dir. Harmless (the files were already uid 1000); the line below is fixed.
 
 Laptop: `export AWS_PROFILE=<fun account profile>`. Cloudflare zone `davi.dev.br`, every record **DNS only (grey cloud)**. Never commit IPs, instance or security group IDs: this repo is public.
 
@@ -15,7 +17,7 @@ Laptop: `export AWS_PROFILE=<fun account profile>`. Cloudflare zone `davi.dev.br
 
 The first deploy of `cs16` would push all App content (2.5 GB) from the laptop during the downtime. Instead it was fetched ahead of time on the Server from the public assets bucket into `/opt/fun-servers/apps/cs16/content/`, with each file's mtime set to the laptop cache's (`~/.cache/fun-servers/assets/`, filled by `aws s3 sync` exactly as deploy does), so the deploy's rsync sends nothing. Check: `rsync -rlt --delete --dry-run --stats ~/.cache/fun-servers/assets/fun-app-assets-sa-east-1/cs16/ raszio@fun-gru1.davi.dev.br:/opt/fun-servers/apps/cs16/content/` → `Number of regular files transferred: 0`. Nothing is streamed through `docker`, so no container log fills the disk ([App content](app-content.md)).
 
-## 3. Switch the container
+## 3. Switch the container (done 2026-12-02)
 
 **Decide first: the legacy container must go.** It belongs to compose project `cs16`, the `cs16` App's project name. `scripts/deploy.sh` refuses while any container of that project, running or stopped, wasn't deployed from `/opt/fun-servers/apps/cs16` (otherwise `up --remove-orphans` would delete it unasked). So `docker stop` alone isn't enough: after stopping and copying state out, remove the container (not its image, its dir or its `steamcmd` volume). For a full-fidelity rollback, snapshot it first with `docker commit`.
 
@@ -32,7 +34,7 @@ sudo install -d -o 1000 -g 1000 -m 0700 $s
 for f in addons/amxmodx/data/csstats.dat addons/amxmodx/data/vault.ini banned.cfg listip.cfg; do
   docker cp cs16_dedicated:$d/$f - 2>/dev/null | sudo tar -x -C $s ${f##*/} 2>/dev/null || echo "no $f"
 done
-sudo chown 1000:1000 $s/*; sudo chmod 0644 $s/*
+sudo sh -c "chown 1000:1000 $s/* && chmod 0644 $s/*"  # glob inside sudo: $s is 0700, unreadable to raszio
 docker rm cs16_dedicated                         # no -v: keeps its volume; image and dir stay too
 ```
 Laptop: `make deploy HOST=fun-gru1 APP=cs16` (name `cs16`, port 27015 by default). The deploy's `fun-app-state restore` leaves the copied files alone (state/ isn't empty) and creates the missing ban files empty.
@@ -47,7 +49,7 @@ Verify:
 
 **Rollback** (if the new App doesn't come up within a few minutes): `docker compose -p cs16 down` in `/opt/fun-servers/apps/cs16`, then `docker run -d --name cs16_dedicated --restart unless-stopped -p 27015:27015/udp -p 27015:27015/tcp -v /home/ec2-user/cs16/server.cfg:/home/steam/cstrike/cstrike/server.cfg cs16-legacy:cutover` (same port, config and entrypoint as the old container, its stats inside).
 
-## 4. Security group: UDP 27015 only
+## 4. Security group: UDP 27015 only (done 2026-12-02)
 
 HLDS and RCON are UDP. The legacy compose also published TCP 27015; nothing listens there after the cutover. Re-runnable (finds the group by the instance's Name tag, never a hard-coded ID; `revoke` of an absent rule is reported and harmless):
 ```sh
@@ -62,7 +64,7 @@ aws ec2 describe-security-groups --region sa-east-1 --group-ids "$sg" \
 ```
 Expected left: `udp 27015 1` and the SSH rule(s). Then update `firewall:` in `servers/fun-gru1/server.yml`.
 
-## 5. DNS: cs becomes a CNAME (Operator + main session)
+## 5. DNS: cs becomes a CNAME (done 2026-12-02)
 
 1. **Operator, n8n start form**: the Cloudflare node that updates the record after starting the instance must target `fun-gru1.davi.dev.br` instead of `cs.davi.dev.br` (record name `fun-gru1`, type `A`, content = the instance's new public IP, TTL 60, proxied **off**). If the node looks the record up by ID, use the `fun-gru1` record's ID (Cloudflare → DNS → the record, or the API's `GET /zones/<zone>/dns_records?name=fun-gru1.davi.dev.br`). Any "wait for DNS"/notification step that checks `cs.davi.dev.br` should check `fun-gru1.davi.dev.br`.
 2. Then Cloudflare: replace `A cs -> <ip>` with `CNAME cs -> fun-gru1.davi.dev.br`, DNS only. Players keep using `cs.davi.dev.br`.
@@ -73,4 +75,4 @@ Expected left: `udp 27015 1` and the SSH rule(s). Then update `firewall:` in `se
 
 - Server: `sudo rm -rf /home/ec2-user/cs16`; `docker rmi cs16-legacy:cutover cs16-cstrike cstrike-custom cajuclc/cstrike-docker hello-world` (+ `docker rm clever_kalam`); `docker volume prune` for the legacy `steamcmd` volume.
 - The old map content in the business bucket.
-- This repo: root `deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`, their exceptions in `scripts/check-repo.sh`, CLAUDE.md and ADR 0005, and the "until cutover" lines in README.md.
+- This repo: the legacy root files and their exceptions (done 2026-12-02).

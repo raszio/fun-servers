@@ -7,7 +7,7 @@
    `DNS stale` right after a start: wait a minute (TTL 60) and retry. Still stale: the n8n form didn't update the record; never override the host to get past it.
 3. Commit your change (uncommitted edits are not deployed).
 4. `make deploy HOST=fun-gru1 APP=cs16`
-   Side by side with the legacy server, on a test port: `DEPLOY_ARGS="--name cs16-test --port 27016"`.
+   Side by side with the running App, on a test port: `DEPLOY_ARGS="--name cs16-test --port 27016"`.
 5. Check: `make status HOST=fun-gru1` lists the container `Up`; join `<dns name>:<port>` from the game.
 6. Rollback: `git revert <commit>`, then step 4 again.
 

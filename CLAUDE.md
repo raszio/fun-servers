@@ -6,7 +6,6 @@
 - Never decrypt, print, or commit plaintext secrets. `*.sops.env` must stay encrypted; edit them only via `sops`.
 - Server name == folder name == Ansible host == DNS label (`fun-<iata><n>`, e.g. `fun-gru1` at `fun-gru1.davi.dev.br`). Always address a Server by DNS name: its IP changes on every start.
 - Nothing deploys on merge. Deploys are pushed by the Operator from the laptop (ADR 0001).
-- Legacy root files (`deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`) stay until the cs16 cutover. Don't edit or lint them.
 - Run `make lint` before proposing a commit.
 - Runbooks in docs/runbooks/ are numbered command lists for an Operator under stress: keep them short and exact.
 

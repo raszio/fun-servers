@@ -33,6 +33,7 @@ run_case "clean tree passes"                       pass
 run_case "encrypted *.sops.env passes"             pass servers/fun-gru1/apps/x/secrets.sops.env "$td/encrypted.sops.env.fixture"
 run_case "plaintext *.sops.env is rejected"       fail servers/fun-gru1/apps/x/secrets.sops.env "$td/plaintext.sops.env.fixture"
 run_case "plaintext .env is rejected"              fail servers/fun-gru1/apps/x/secrets.env      "$td/plaintext.sops.env.fixture"
+run_case ".env.example at root is rejected"        fail .env.example                             "$td/plaintext.sops.env.fixture"
 run_case "IP address in servers/ is rejected"      fail servers/fun-gru1/notes.yml               "$td/ip.yml.fixture"
 run_case "AWS instance ID in servers/ is rejected" fail servers/fun-gru1/notes.yml               "$td/instance-id.yml.fixture"
 run_case "AWS account ID in servers/ is rejected"  fail servers/fun-gru1/notes.yml               "$td/account-id.yml.fixture"

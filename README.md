@@ -13,7 +13,7 @@ docs/adr/         decisions
 docs/runbooks/    step-by-step procedures
 ```
 
-Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/provision-server.md)) and Apps are deployed from it with `make deploy` ([runbook](docs/runbooks/deploy-app.md)). Until cutover, the cs16 App from this repo runs side by side as `cs16-test` on port 27016, while the legacy server (root files `deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`) keeps serving players on 27015.
+Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/provision-server.md)) and Apps are deployed from it with `make deploy` ([runbook](docs/runbooks/deploy-app.md)). Players join `cs.davi.dev.br` (a CNAME to the Server's own name).
 
 ## How it works
 
@@ -38,7 +38,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 
 | Server | Where | DNS | Apps |
 |---|---|---|---|
-| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (legacy on 27015; from this repo on 27016 until cutover) |
+| fun-gru1 | AWS sa-east-1, t3.micro, Amazon Linux 2023 | `fun-gru1.davi.dev.br` | cs16 (UDP 27015, `cs.davi.dev.br`) |
 
 ## Runbooks
 
@@ -46,7 +46,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 - [Deploy an App, status, stop](docs/runbooks/deploy-app.md)
 - [App content: add a map, the assets bucket](docs/runbooks/app-content.md)
 - [Fastdl: the CloudFront distribution players download maps from](docs/runbooks/fastdl.md)
-- [Cutover of cs.davi.dev.br to the cs16 App](docs/runbooks/cutover-cs16.md) (issue #7, one-off)
+- [Cutover of cs.davi.dev.br to the cs16 App](docs/runbooks/cutover-cs16.md) (issue #7, done 2026-12-02)
 - [Break-glass access](docs/runbooks/break-glass.md) (when `raszio` can't SSH in)
 
 ## First-time setup

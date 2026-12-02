@@ -15,11 +15,10 @@ while IFS= read -r f; do
   [[ -z $bad ]] || err "$f has plaintext value(s) for: $bad (edit with: sops $f)"
 done < <(git ls-files '*.sops.env')
 
-# 2. No plaintext env files tracked (other than the allowed non-secret ones)
+# 2. No plaintext env files tracked
 while IFS= read -r f; do
   case $f in
     *.sops.env) ;;
-    .env.example) ;;  # legacy root stack, removed at cutover (issue #1)
     *) err "$f: plaintext .env tracked; encrypt it as *.sops.env" ;;
   esac
 done < <(git ls-files '*.env' '.env.*' '*/.env.*')

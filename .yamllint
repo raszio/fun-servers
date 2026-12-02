@@ -10,9 +10,7 @@ rules:
     min-spaces-from-content: 1
   indentation:
     indent-sequences: consistent
-# /docker-compose.yml: legacy root stack, left as-is until cutover (docs/adr/0005)
 ignore: |
   .git/
   .claude/
   .ansible/
-  /docker-compose.yml
