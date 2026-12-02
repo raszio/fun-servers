@@ -41,3 +41,10 @@
 
 ; The Operator: all access, matched by SteamID and checked against the AMX admin password.
 "${ADMIN_STEAMID}" "${AMX_ADMIN_PASSWORD}" "abcdefghijklmnopqrstu" "c"
+
+; Friend admins: kick, ban, slay/slap, map, cvar, chat, vote, menu. No immunity, cfg, sv_password or rcon.
+; SteamID and password per admin in secrets.sops.env; each line stays out until its ADMINn_PASSWORD is set.
+"${ADMIN2_STEAMID}" "${ADMIN2_PASSWORD}" "bcdefgijmnopqrstu" "c"
+"${ADMIN3_STEAMID}" "${ADMIN3_PASSWORD}" "bcdefgijmnopqrstu" "c"
+"${ADMIN4_STEAMID}" "${ADMIN4_PASSWORD}" "bcdefgijmnopqrstu" "c"
+"${ADMIN5_STEAMID}" "${ADMIN5_PASSWORD}" "bcdefgijmnopqrstu" "c"
