@@ -5,4 +5,4 @@ The cs16 App moves into this repo as it runs today (the same HLDS image, `server
 ## Consequences
 
 - The legacy root files (`deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`) stayed in place until the cutover (issue #7, done 2026-12-02), then were removed along with their exceptions.
-- The upgrade is a separate, later change with its own evaluation.
+- The upgrade is a separate, later change with its own evaluation: ADR 0006.
