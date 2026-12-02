@@ -22,7 +22,9 @@ Remove a map: delete it from the lists first, deploy, then `aws s3 rm` it (versi
 The bucket was seeded with the 786 custom files of the legacy server (host overlay + the base image's own custom files such as `35hp_2.bsp`), copied from a throwaway container of the legacy image so `cs16_dedicated` wasn't touched:
 
 ```
-ssh raszio@<server> 'docker run --rm -i --network none --entrypoint tar <legacy image id> \
+ssh raszio@<server> 'docker run --rm -i --log-driver none --network none --entrypoint tar <legacy image id> \
   -C /home/steam/cstrike/cstrike --verbatim-files-from -cf - -T -' <custom-files.txt | tar -x -C seed/cs16
 aws s3 sync seed/cs16/ s3://fun-app-assets-sa-east-1/cs16/
 ```
+
+Streaming files out of a container: always `--log-driver none` (otherwise Docker also writes the whole stream to the container's JSON log and fills the disk), and let `--rm` remove it (a `docker rm -f` leaves the image's anonymous `steamcmd` volume behind).
