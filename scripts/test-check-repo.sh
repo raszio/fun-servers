@@ -38,7 +38,8 @@ run_case "IP address in servers/ is rejected"      fail servers/fun-gru1/notes.y
 run_case "AWS instance ID in servers/ is rejected" fail servers/fun-gru1/notes.yml               "$td/instance-id.yml.fixture"
 run_case "AWS account ID in servers/ is rejected"  fail servers/fun-gru1/notes.yml               "$td/account-id.yml.fixture"
 run_case "Dockerfile FROM pinned by digest passes" pass servers/fun-gru1/apps/x/Dockerfile        "$td/pinned.Dockerfile.fixture"
-run_case "Dockerfile FROM by tag is rejected"      fail servers/fun-gru1/apps/x/Dockerfile        "$td/unpinned.Dockerfile.fixture"
+run_case "multi-stage: pinned base, then FROM scratch passes" pass servers/fun-gru1/apps/x/Dockerfile "$td/multistage.Dockerfile.fixture"
+run_case "Dockerfile FROM by tag is rejected"     fail servers/fun-gru1/apps/x/Dockerfile        "$td/unpinned.Dockerfile.fixture"
 run_case "compose image by tag is rejected"        fail servers/fun-gru1/apps/x/compose.yml       "$td/unpinned.compose.yml.fixture"
 
 ((fail)) && exit 1
