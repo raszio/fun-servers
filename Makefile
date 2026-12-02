@@ -10,9 +10,10 @@ help:
 deps: ## Install Ansible collections
 	cd ansible && ansible-galaxy collection install -r requirements.yml
 
-bootstrap: ## First run on a fresh Server, as ec2-user: make bootstrap HOST=fun-gru1
+bootstrap: ## First run only, on a fresh Server (ec2-user is locked after): make bootstrap HOST=fun-gru1
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
 	$(ANSIBLE) playbooks/site.yml -e ansible_user=ec2-user
+	$(ANSIBLE) playbooks/site.yml
 
 provision: ## Provision a Server (idempotent): make provision HOST=fun-gru1
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)

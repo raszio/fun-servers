@@ -1,0 +1,37 @@
+# Only operator_user logs in over SSH: the keys of ssh_locked_users (ec2-user, root) are removed.
+# Locks only when Ansible itself is connected as the Operator and sudo works, so the run that
+# removes the other keys has just proven the Operator's way in: no lockout. A run as ec2-user
+# (make bootstrap's first pass) skips this; bootstrap's second pass, as the Operator, locks.
+# Break-glass (EC2 Instance Connect, SSM) doesn't use these files: docs/runbooks/break-glass.md.
+- name: Check which user Ansible is connected as
+  ansible.builtin.command: id -un
+  become: false
+  register: ssh_lockdown_login
+  changed_when: false
+  check_mode: false
+
+- name: Not locking, connected as someone other than the Operator
+  ansible.builtin.debug:
+    msg: >-
+      Connected as {{ ssh_lockdown_login.stdout }}, not {{ operator_user }}: SSH keys of
+      {{ ssh_locked_users | join(', ') }} left in place. Run make provision to lock.
+  when: ssh_lockdown_login.stdout != operator_user
+
+- name: Lock SSH to the Operator
+  when: ssh_lockdown_login.stdout == operator_user
+  block:
+    - name: Operator has passwordless sudo (so removing the other keys can't lock us out)
+      ansible.builtin.command: sudo -n true
+      become: false
+      changed_when: false
+      check_mode: false
+
+    - name: Look up the locked users
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: Remove the locked users' SSH keys
+      ansible.builtin.file:
+        path: "{{ getent_passwd[item][4] }}/.ssh/authorized_keys"
+        state: absent
+      loop: "{{ ssh_locked_users | select('in', getent_passwd) | list }}"

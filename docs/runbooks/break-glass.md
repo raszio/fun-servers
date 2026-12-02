@@ -1,0 +1,42 @@
+# Break-glass access to a Server
+
+Normal access is `ssh raszio@<server>.davi.dev.br` with the Operator's key. `ec2-user` and `root` have no SSH keys (`ssh_locked_users` in `ansible/group_vars/all.yml`, removed by the `ssh_lockdown` role on every `make provision`), so SSH as them is refused. Use this runbook only when `raszio` can't get in: lost key, broken sudoers, `raszio` account damaged.
+
+Both paths below go through the AWS console or the `aws` CLI, so they need the AWS profile for the account the Server runs in ([ADR 0002](../adr/0002-existing-aws-root-account.md)). Instance IDs come from that profile or the console, never from this repo.
+
+## 1. EC2 Instance Connect (works today)
+
+Instance Connect pushes a one-time public key for `ec2-user`, valid for 60 seconds. sshd reads it through `AuthorizedKeysCommand /opt/aws/bin/eic_run_authorized_keys` (from the `ec2-instance-connect` package), not from `authorized_keys`, so the lockdown doesn't affect it. `make verify` asserts that hook is still configured. `ec2-user` keeps its sudo rights for this reason.
+
+Requirements: port 22 open to wherever you connect from. The console's browser client connects from AWS's EC2 Instance Connect IP range for the region, which is **not** in the Operator SSH allowlist (`firewall` in `servers/<server>/server.yml`): add that range to the security group for the session, or use the CLI from an allowlisted IP.
+
+- **Console:** EC2 → Instances → the Server → Connect → EC2 Instance Connect → user `ec2-user` → Connect.
+- **CLI** (from an allowlisted IP, with your AWS profile):
+  ```sh
+  aws ec2-instance-connect ssh --instance-id <instance-id> --os-user ec2-user
+  ```
+  or push a key and SSH yourself within 60 seconds:
+  ```sh
+  aws ec2-instance-connect send-ssh-public-key --instance-id <instance-id> \
+    --instance-os-user ec2-user --ssh-public-key file://~/.ssh/id_rsa.pub
+  ssh ec2-user@<server>.davi.dev.br
+  ```
+
+## 2. SSM Session Manager (not available yet)
+
+The `amazon-ssm-agent` package is installed and running on fun-gru1, but it can't register with Systems Manager: the instance has no IAM instance profile and Default Host Management Configuration isn't enabled in the account (the agent log says so every ~30 minutes). Until one of those is set up, this path doesn't work. Once it is (attach a role with `AmazonSSMManagedInstanceCore`), it needs no open port and no key:
+
+```sh
+aws ssm start-session --target <instance-id>
+```
+
+Sessions start as `ssm-user`, which has sudo.
+
+## 3. After getting in
+
+1. Fix whatever broke `raszio` (usually: `sudo -u raszio` checks, `/etc/sudoers.d/90-operator`, `~raszio/.ssh/authorized_keys`).
+2. From the laptop: `make provision HOST=<server>` (as `raszio`) restores the Operator's keys and sudo, and re-locks.
+3. `make verify HOST=<server>`.
+4. Remove any temporary security-group rule you added.
+
+Never put a key back in `~ec2-user/.ssh/authorized_keys` as a fix: the next `make provision` removes it.

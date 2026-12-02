@@ -4,6 +4,11 @@ ansible_user: "{{ operator_user }}"
 operator_ssh_keys:                 # public keys allowed to log in as operator_user
   - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDDawvMLODBpy1Zsy18PcdwGBZr4RSmTuAQ4eoTSB/j4PkEUTUq1234V+nmwu/5v/QIwHxQofcTPhCcCvybVRWva0kpY1/j9Xp/YcQJ+VnVibyqBxwfqCQ5VSyTcBk3t4qO/8L7ZlFzep4CCKa4yzPnxnU1gL4PmmyPqq1S1tO1D+p4euyLocxZsSp+3rfg54MgMTKsmv7ENSG/31DNQ1uVJgUJMI5fidSvdsl4vaafsGAHMDhJtLzciZVxmzjo8sMy1pZOJ4jGEzKWCZayoFyJD4YgMvCU7qSizKaqvMFV8PMUX3jC4I/CBoh4KlT8GCEbExkXm9qFGLjL2TxKpGAN raszio webservers"
 
+# Users whose SSH keys are removed so only operator_user logs in. Break-glass still works: EC2
+# Instance Connect pushes a short-lived key for ec2-user through sshd's AuthorizedKeysCommand,
+# which doesn't read authorized_keys (docs/runbooks/break-glass.md).
+ssh_locked_users: [ec2-user, root]
+
 # --- Apps --------------------------------------------------------------------
 apps_dir: /opt/fun-servers/apps    # one folder per App, synced from servers/<server>/apps/<app>/
 app_log_max_age_days: 14           # files under any logs/ directory of an App older than this are removed daily

@@ -42,6 +42,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 ## Runbooks
 
 - [Provision a Server](docs/runbooks/provision-server.md)
+- [Break-glass access](docs/runbooks/break-glass.md) (when `raszio` can't SSH in)
 
 ## First-time setup
 
