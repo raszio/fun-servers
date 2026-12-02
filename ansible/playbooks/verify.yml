@@ -173,3 +173,19 @@
           ansible.builtin.file:
             path: "{{ verify_app_dir }}"
             state: absent
+
+    # App state backups (issue #6): armed at shutdown, daily timer on, and the instance role reaches
+    # its own prefix but nothing else in the bucket.
+    - name: App state backup units are armed
+      ansible.builtin.command: systemctl is-active fun-app-state-shutdown.service fun-app-state-backup.timer
+      changed_when: false
+
+    - name: Instance role can list its own backups prefix
+      ansible.builtin.command: aws s3 ls s3://{{ backups_bucket }}/{{ inventory_hostname }}/
+      changed_when: false
+
+    - name: Instance role can't list the rest of the backups bucket
+      ansible.builtin.command: aws s3 ls s3://{{ backups_bucket }}/
+      register: verify_bucket_root
+      changed_when: false
+      failed_when: verify_bucket_root.rc == 0 or 'AccessDenied' not in verify_bucket_root.stderr
