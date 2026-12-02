@@ -28,3 +28,13 @@ aws s3 sync seed/cs16/ s3://fun-app-assets-sa-east-1/cs16/
 ```
 
 Streaming files out of a container: always `--log-driver none` (otherwise Docker also writes the whole stream to the container's JSON log and fills the disk), and let `--rm` remove it (a `docker rm -f` leaves the image's anonymous `steamcmd` volume behind).
+
+## Quake sounds (cs16)
+
+Plugin AQS (compiled in the image, `AQS_COMMIT` in the Dockerfile) plays kill/round sounds listed in `servers/fun-gru1/apps/cs16/addons/amxmodx/configs/AQS.ini`. The WAVs are content under `s3://fun-app-assets-sa-east-1/cs16/sound/quake_sounds/`. Format: WAV PCM mono, 22050 Hz (or 11025), 8 or 16 bit.
+
+1. Convert if needed: `ffmpeg -i in.mp3 -ac 1 -ar 22050 -acodec pcm_s16le out.wav`.
+2. `aws s3 cp out.wav s3://fun-app-assets-sa-east-1/cs16/sound/quake_sounds/out.wav`.
+3. Reference it in `AQS.ini` as `quake_sounds/out.wav`, commit, `make deploy HOST=fun-gru1 APP=cs16`.
+
+Remove a sound: take it out of `AQS.ini` and deploy first, then `aws s3 rm` it. Players turn sounds off for themselves with `/sounds`.
