@@ -28,6 +28,9 @@ jobs:
       - name: fun-app-state tests (stubbed S3)
         run: scripts/test-app-state.sh
 
+      - name: fastdl tests (download URL, CloudFront Function in node)
+        run: scripts/test-fastdl.sh
+
       - name: yamllint
         run: pipx run yamllint --strict .
 

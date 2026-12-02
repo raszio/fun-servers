@@ -45,6 +45,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 - [Provision a Server](docs/runbooks/provision-server.md)
 - [Deploy an App, status, stop](docs/runbooks/deploy-app.md)
 - [App content: add a map, the assets bucket](docs/runbooks/app-content.md)
+- [Fastdl: the CloudFront distribution players download maps from](docs/runbooks/fastdl.md)
 - [Break-glass access](docs/runbooks/break-glass.md) (when `raszio` can't SSH in)
 
 ## First-time setup

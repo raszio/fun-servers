@@ -42,6 +42,18 @@ check_maps() {
   return "$bad"
 }
 
+# download_url <app dir> -> "<host> <path>" of the App's fastdl URL: sv_downloadurl in its server.cfg.template,
+#   e.g. "http://cs16fastdl.davi.dev.br/cstrike/" -> "cs16fastdl.davi.dev.br /cstrike/".
+download_url() {
+  local url
+  url=$(sed -n -E 's#^[[:space:]]*sv_downloadurl[[:space:]]+"?http://([^"[:space:]]+)"?.*#\1#p' "$1/server.cfg.template" 2>/dev/null | head -n1)
+  [[ -n $url ]] || die "$1/server.cfg.template has no sv_downloadurl \"http://<host>/<path>/\""
+  local host=${url%%/*} path=/${url#*/}
+  [[ $url == */* ]] || path=/
+  [[ $path == */ ]] || path=$path/
+  printf '%s %s\n' "$host" "$path"
+}
+
 # apps_dir -> where Apps live on every Server (single source: ansible/group_vars/all.yml)
 apps_dir() { sed -n -E 's/^apps_dir:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
 

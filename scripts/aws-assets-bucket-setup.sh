@@ -4,7 +4,7 @@
 # - Bucket name and region: assets_bucket and region in servers/<server>/server.yml.
 # - Anyone can GET objects (fastdl: the HL client downloads over plain HTTP). Nobody anonymous can list,
 #   write or delete. Public access only through the bucket policy: ACLs are disabled and ignored.
-#   CloudFront (#5) can sit in front as a public origin, or add an OAC statement to this policy.
+#   The fastdl CloudFront distribution reads it as a public origin (scripts/aws-fastdl-setup.sh).
 #   No DenyInsecureTransport statement on purpose: HL clients only speak HTTP.
 # - Versioned, noncurrent versions expire after 30 days: a bad `aws s3 sync --delete` is recoverable.
 # - SSE-S3 (AES256) at rest; incomplete multipart uploads are aborted after 7 days.

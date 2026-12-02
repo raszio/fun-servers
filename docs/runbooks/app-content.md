@@ -9,7 +9,7 @@ An App's custom content isn't in its image: it lives in the public fun assets bu
    (a folder laid out like `cstrike/`: `aws s3 sync ./cstrike/ s3://fun-app-assets-sa-east-1/cs16/`).
 2. Add it to `servers/fun-gru1/apps/cs16/mapcycle.txt` and/or `maps.ini`, commit.
 3. `make deploy HOST=fun-gru1 APP=cs16`. No image rebuild. The deploy refuses, before touching the Server, if a map in `mapcycle.txt` or `maps.ini` is neither in the bucket nor in `stock-maps.txt`.
-4. Check: `rcon changelevel de_x`.
+4. Check: `rcon changelevel de_x`. Players download it from fastdl ([runbook](fastdl.md)): nothing to do there.
 
 Remove a map: delete it from the lists first, deploy, then `aws s3 rm` it (versioned: recoverable for 30 days). The next deploy removes it from the Server.
 
