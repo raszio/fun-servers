@@ -274,7 +274,7 @@ services:
       - ./state/banned.cfg:/srv/banned.cfg
       - "./state/csstats.dat:/srv/data/csstats.dat"
 YML
-git -C "$sb/repo" commit -qam "demo has state"
+git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qam "demo has state"
 run scripts/deploy.sh --name demo-test test-srv demo
 check "deploy has the Server restore the state files compose mounts, before compose up" \
   eval 'succeeded && grep -qE "demo-test .*banned.cfg csstats.dat" "$sb/ssh.log" \
