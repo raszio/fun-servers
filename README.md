@@ -47,6 +47,7 @@ Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/pro
 - [App content: add a map, the assets bucket](docs/runbooks/app-content.md)
 - [Fastdl: the CloudFront distribution players download maps from](docs/runbooks/fastdl.md)
 - [Cutover of cs.davi.dev.br to the cs16 App](docs/runbooks/cutover-cs16.md) (issue #7, done 2026-12-02)
+- [Upgrade cs16 to ReHLDS: test-port trial, then switch](docs/runbooks/upgrade-cs16.md) (issue #10)
 - [Break-glass access](docs/runbooks/break-glass.md) (when `raszio` can't SSH in)
 
 ## First-time setup
