@@ -46,9 +46,9 @@ stop: ## Stop the instance (asks first). Start is the n8n form: make stop HOST=f
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
 	scripts/server.sh stop $(HOST)
 
-zt: ## ZeroTier controller (App zerotier) over SSH: make zt HOST=fun-gru1 CMD=status
+zt: ## ZeroTier controller (App zerotier) over SSH: make zt HOST=fun-gru1 CMD="authorize <device-id> <name>"
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
-	@test -n "$(CMD)" || (echo "CMD=... required (status, apply)" && exit 1)
+	@test -n "$(CMD)" || (echo "CMD=... required (status, members, authorize, deauthorize, rename, remove, apply)" && exit 1)
 	scripts/zerotier.sh $(HOST_OPT) $(HOST) $(CMD)
 
 lint: ## Same checks as CI (needs shellcheck, yamllint, ansible-lint)

@@ -238,5 +238,135 @@ run fun-gru1 apply
 check "apply refuses a broken definition before any SSH" eval 'refused && says "network.json" && no_ssh'
 rm -rf "$sb"
 
+# --- member commands: validation --------------------------------------------------------
+# Device IDs are 10 hex characters, names <person>-<device> in lowercase [a-z0-9-]; checked before AWS or SSH.
+new_sandbox
+for bad in "authorize bbbbbbbbb3" "authorize bbbbbbbbb3 joao-pc extra" "deauthorize" "rename bbbbbbbbb1" "remove" \
+           "members extra"; do
+  # shellcheck disable=SC2086  # word splitting wanted: the subcommand and its arguments
+  run fun-gru1 $bad
+  check "'$bad' (wrong number of arguments) prints usage, before any AWS or SSH" \
+    eval 'refused && usage && no_ssh && [[ ! -e $sb/aws.log ]]'
+done
+for bad in "authorize bbbbbbbbb joao-pc" "authorize bbbbbbbbb3x joao-pc" "deauthorize gggggggggg" \
+           "rename bbbbbbbbb; joao-pc" "remove ../bbbbbbb"; do
+  # shellcheck disable=SC2086
+  run fun-gru1 $bad
+  check "'$bad' refuses the device ID before any AWS or SSH" \
+    eval 'refused && says "device ID" && says "10 hex" && no_ssh && [[ ! -e $sb/aws.log ]]'
+done
+for bad in "joao" "Joao-pc" "joao_pc" "joao-" "-pc" "joao--pc" "joao-pc;rm" "joão-pc"; do
+  for sub in authorize rename; do
+    run fun-gru1 "$sub" bbbbbbbbb3 "$bad"
+    check "'$sub bbbbbbbbb3 $bad' refuses the name before any AWS or SSH" \
+      eval 'refused && says "<person>-<device>" && no_ssh && [[ ! -e $sb/aws.log ]]'
+  done
+done
+rm -rf "$sb"
+
+# --- members --------------------------------------------------------------------------
+# A network with: davi-desktop online (direct path, last packet 5 s before the controller's clock), joao-pc approved
+# but offline, a device that just joined and waits for approval (no name, reaches the controller only by relay),
+# and maria-pc, deauthorized.
+members_world() {
+  printf '{"address":"aaaaaaaaaa","online":true,"version":"1.14.2","clock":1800000000000}' >"$sb/api/GET_status"
+  printf '{"data":[
+    {"id":"bbbbbbbbb2","address":"bbbbbbbbb2","name":"joao-pc","authorized":true,"ipAssignments":["10.147.29.12"],"lastDeauthorizedTime":0},
+    {"id":"bbbbbbbbb4","address":"bbbbbbbbb4","name":"maria-pc","authorized":false,"ipAssignments":["10.147.29.14"],"lastDeauthorizedTime":1700000000000},
+    {"id":"bbbbbbbbb1","address":"bbbbbbbbb1","name":"davi-desktop","authorized":true,"ipAssignments":["10.147.29.11"],"lastDeauthorizedTime":0},
+    {"id":"bbbbbbbbb3","address":"bbbbbbbbb3","authorized":false,"ipAssignments":[],"lastDeauthorizedTime":0}
+  ],"meta":{"totalCount":4,"authorizedCount":2}}' >"$sb/api/GET_unstable_controller_network_aaaaaaaaaa000001_member"
+  printf '[{"address":"cccccccccc","role":"PLANET","paths":[{"lastReceive":1799999999000}]},
+    {"address":"bbbbbbbbb1","role":"LEAF","paths":[{"lastReceive":1799999990000},{"lastReceive":1799999995000}]},
+    {"address":"bbbbbbbbb3","role":"LEAF","paths":[]}]' >"$sb/api/GET_peer"
+}
+row() { grep -E -- "$1" <<<"$out"; }  # row <regex>: the output lines matching it
+
+new_sandbox
+members_world
+run fun-gru1 members
+check "members heads the list with the network's name, ID, member count and how many wait for approval" \
+  eval 'succeeded && says "network wc3 \(aaaaaaaaaa000001\): 4 members, 1 waiting for approval"'
+check "members shows name, device ID, ZeroTier IP, approved and last seen (online, from its newest path)" \
+  eval 'row "davi-desktop +bbbbbbbbb1 +10\.147\.29\.11 +yes +online, 5s ago"'
+check "members shows an approved member that isn't in the peer table as offline" \
+  eval 'row "joao-pc +bbbbbbbbb2 +10\.147\.29\.12 +yes +offline"'
+check "members flags a member waiting for approval: marked row, listed first, no name or IP yet, relayed" \
+  eval 'row "^! +\(no name\) +bbbbbbbbb3 +- +WAITING +online \(relayed\)" && [[ $(row "bbbbbbbbb[0-9]" | head -1) == *bbbbbbbbb3* ]]'
+check "members says how to approve a waiting member" \
+  eval 'says "waiting for approval: make zt HOST=fun-gru1 CMD=\"authorize <device-id> <person>-<device>\""'
+check "members shows a deauthorized member as not approved, without flagging it as waiting" \
+  eval 'row "^  +maria-pc +bbbbbbbbb4 +10\.147\.29\.14 +no \(deauthorized\) +offline"'
+check "members only reads (GETs) the API" eval '! grep -qv "^GET " "$sb/api.log"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"data":[],"meta":{"totalCount":0,"authorizedCount":0}}' >"$sb/api/GET_unstable_controller_network_aaaaaaaaaa000001_member"
+run fun-gru1 members
+check "members of an empty network says there are none yet" eval 'succeeded && says "no members yet"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"data":[],"meta":{"networkCount":0}}' >"$sb/api/GET_unstable_controller_network"
+run fun-gru1 members
+check "members when the committed network isn't on the controller fails, pointing to apply" \
+  eval 'refused && says "network wc3: not on the controller" && says "CMD=apply"'
+rm -rf "$sb"
+
+# --- authorize, deauthorize, rename, remove ----------------------------------------------
+member_path=/controller/network/aaaaaaaaaa000001/member
+# answers <method> <id>: the controller answers that request on member <id> with a member object
+answers() { printf '{"id":"%s","address":"%s","authorized":true,"name":"joao-pc"}' "$2" "$2" >"$sb/api/${1}${member_path//\//_}_$2"; }
+body_is() { python3 -I -c 'import json, sys; assert json.loads(sys.argv[1]) == json.loads(sys.argv[2])' "$1" "$2"; }
+changed() { grep -qsE '^(POST|DELETE) ' "$sb/api.log"; }
+
+new_sandbox
+answers POST bbbbbbbbb3
+run fun-gru1 authorize bbbbbbbbb3 joao-pc
+check "authorize POSTs authorized=true and the name to the member, in the network found by name" \
+  eval 'succeeded && body_is "$(sent POST $member_path/bbbbbbbbb3)" "{\"authorized\":true,\"name\":\"joao-pc\"}"'
+check "authorize says who was approved" eval 'says "authorized joao-pc \(bbbbbbbbb3\)"'
+rm -rf "$sb"
+
+new_sandbox
+answers POST bbbbbbbbb1
+run fun-gru1 deauthorize bbbbbbbbb1
+check "deauthorize POSTs only authorized=false (the member keeps its name and IP)" \
+  eval 'succeeded && body_is "$(sent POST $member_path/bbbbbbbbb1)" "{\"authorized\":false}" && says "deauthorized"'
+rm -rf "$sb"
+
+new_sandbox
+answers POST bbbbbbbbb1
+run fun-gru1 rename bbbbbbbbb1 joao-pc
+check "rename POSTs only the new name" \
+  eval 'succeeded && body_is "$(sent POST $member_path/bbbbbbbbb1)" "{\"name\":\"joao-pc\"}" && says "renamed"'
+rm -rf "$sb"
+
+new_sandbox
+answers DELETE bbbbbbbbb2
+run fun-gru1 remove bbbbbbbbb2
+check "remove DELETEs the member, with no body" \
+  eval 'succeeded && grep -qx "DELETE $member_path/bbbbbbbbb2 " "$sb/api.log" && says "removed"'
+check "remove warns that a still-joined device comes back waiting, and suggests deauthorize" \
+  eval 'says "comes back" && says "waiting for approval" && says "deauthorize" && says "zerotier-cli leave aaaaaaaaaa000001"'
+rm -rf "$sb"
+
+# The controller would create a member on a POST to an unknown ID: refuse instead, changing nothing.
+for c in "authorize bbbbbbbbbf joao-pc" "deauthorize bbbbbbbbbf" "rename bbbbbbbbbf joao-pc" "remove bbbbbbbbbf"; do
+  new_sandbox
+  # shellcheck disable=SC2086
+  run fun-gru1 $c
+  check "'$c' of a device that isn't a member refuses and changes nothing" \
+    eval 'refused && says "bbbbbbbbbf is not a member of network wc3" && ! changed'
+  rm -rf "$sb"
+done
+
+new_sandbox
+printf '{"data":[],"meta":{"networkCount":0}}' >"$sb/api/GET_unstable_controller_network"
+run fun-gru1 authorize bbbbbbbbb3 joao-pc
+check "authorize when the committed network isn't on the controller fails, pointing to apply" \
+  eval 'refused && says "not on the controller" && says "CMD=apply" && ! changed'
+rm -rf "$sb"
+
 ((fail)) && exit 1
 echo "✓ zerotier tests passed"

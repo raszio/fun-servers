@@ -8,10 +8,19 @@
 #             definition: the network ID is never in git). Finds the network by the definition's name, creates
 #             it if missing, else POSTs the whole definition again: idempotent (an unchanged network keeps its
 #             revision). Refuses if more than one network has that name.
+#   members -> the committed network's members: name, device ID, ZeroTier IP, approved, last seen (online with the
+#             age of the newest packet on a direct path, "online (relayed)", or offline). Members that joined and
+#             wait for approval are listed first, marked "!".
+#   authorize <device-id> <name> -> approves and names a member; deauthorize <device-id> -> revokes approval, keeps
+#             the member; rename <device-id> <name>; remove <device-id> -> deletes the member (a still-joined device
+#             comes back, waiting for approval). All four refuse a device that isn't a member yet.
+#   Device IDs (10 hex) and names (<person>-<device>, lowercase a-z 0-9) are checked before any AWS or SSH call.
 source "$(dirname "$0")/lib.sh"
 need aws dig ssh python3
 
-usage="usage: scripts/zerotier.sh [--ssh-name <dns name>] <server> status|apply"
+usage="usage: scripts/zerotier.sh [--ssh-name <dns name>] <server> status|apply|members
+       | authorize <device-id> <name> | deauthorize <device-id> | rename <device-id> <name> | remove <device-id>
+  (<device-id>: 10 hex characters, from zerotier-cli info; <name>: <person>-<device>, lowercase a-z 0-9, e.g. joao-pc)"
 host='' args=()
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -22,10 +31,29 @@ while [[ $# -gt 0 ]]; do
 done
 [[ ${#args[@]} -ge 2 ]] || die "$usage"
 server=${args[0]} cmd=${args[1]}
+cmd_args=("${args[@]:2}")
 def_file=servers/$server/apps/zerotier/network.json
+
+# need_args <n>: the subcommand takes exactly n arguments. check_id / check_name: refuse a bad one (ASCII only:
+# in a UTF-8 locale [a-z] also matches letters like ã).
+need_args() { [[ ${#cmd_args[@]} -eq $1 ]] || die "$cmd takes $1 argument(s), got ${#cmd_args[@]}. $usage"; }
+check_id() {
+  local LC_ALL=C
+  [[ $1 =~ ^[0-9a-f]{10}$ ]] \
+    || die "bad device ID '$1': it is 10 hex characters (0-9 a-f), the 3rd field of the device's zerotier-cli info"
+}
+check_name() {
+  local LC_ALL=C
+  [[ $1 =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] \
+    || die "bad name '$1': use <person>-<device>, lowercase a-z 0-9 joined by single hyphens (e.g. joao-pc)"
+}
 case $cmd in
-  status) ;;
+  status) need_args 0 ;;
+  members) need_args 0 ;;
+  authorize|rename) need_args 2; check_id "${cmd_args[0]}"; check_name "${cmd_args[1]}" ;;
+  deauthorize|remove) need_args 1; check_id "${cmd_args[0]}" ;;
   apply)
+    need_args 0
     [[ -f $def_file ]] || die "no network definition: $def_file"
     # The definition, compact (one argument, no newlines); refused here if it isn't JSON with a name.
     body=$(python3 -I -c 'import json, sys
@@ -78,7 +106,60 @@ net_ids() {
 print("\n".join(n["id"] for n in json.loads(sys.argv[1])["data"] if n.get("name") == sys.argv[2]))' "$1" "$2"
 }
 
+# find_net -> sets $net_name and $nwid: the committed network, found by the definition's name; else dies.
+find_net() {
+  local nets ids
+  net_name=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$def_file" 2>/dev/null) \
+    || die "can't read the network name from $def_file"
+  nets=$(zt_api GET /unstable/controller/network) || exit 1
+  ids=$(net_ids "$nets" "$net_name")
+  [[ -n $ids ]] || die "network $net_name: not on the controller (create it: make zt HOST=$server CMD=apply)"
+  [[ $ids != *$'\n'* ]] \
+    || die "network $net_name: $(wc -l <<<"$ids") networks have that name: $(paste -sd' ' <<<"$ids"). Refusing to guess."
+  nwid=$ids
+}
+
 case $cmd in
+  members)
+    find_net
+    st=$(zt_api GET /status) || exit 1
+    members=$(zt_api GET "/unstable/controller/network/$nwid/member") || exit 1
+    peers=$(zt_api GET /peer) || exit 1
+    python3 -I - "$server" "$net_name" "$nwid" "$st" "$members" "$peers" <<'PY'
+import json, sys, time
+server, name, nwid = sys.argv[1:4]
+st, members, peers = json.loads(sys.argv[4]), json.loads(sys.argv[5])["data"], json.loads(sys.argv[6])
+now = st.get("clock") or time.time() * 1000  # the controller's clock (ms): last seen doesn't depend on the laptop's
+peer = {p["address"]: p for p in peers}
+
+def waiting(m):  # joined and never approved (a deauthorized member is not waiting)
+    return not m.get("authorized") and not m.get("lastDeauthorizedTime")
+
+def seen(m):  # online = in the controller's peer table; last seen = newest packet on a direct path
+    p = peer.get(m["address"])
+    if p is None:
+        return "offline"
+    last = max((x.get("lastReceive") or 0 for x in p.get("paths") or []), default=0)
+    if not last:
+        return "online (relayed)"
+    ago = max(0, int((now - last) / 1000))
+    return "online, " + (f"{ago}s" if ago < 60 else f"{ago // 60}m" if ago < 3600 else f"{ago // 3600}h") + " ago"
+
+if not members:
+    print(f"network {name} ({nwid}): no members yet (players join its ID, then: authorize <device-id> <person>-<device>)")
+    sys.exit()
+n_wait = sum(map(waiting, members))
+print(f"network {name} ({nwid}): {len(members)} members, {n_wait} waiting for approval")
+fmt = "{:1} {:<16} {:<10}  {:<15} {:<18} {}"
+print(fmt.format("", "NAME", "DEVICE", "IP", "APPROVED", "LAST SEEN"))
+for m in sorted(members, key=lambda m: (not waiting(m), m.get("name") or "", m["address"])):
+    approved = "WAITING" if waiting(m) else "yes" if m.get("authorized") else "no (deauthorized)"
+    print(fmt.format("!" if waiting(m) else "", m.get("name") or "(no name)", m["address"],
+                     ",".join(m.get("ipAssignments") or []) or "-", approved, seen(m)))
+if n_wait:
+    print(f'! {n_wait} waiting for approval: make zt HOST={server} CMD="authorize <device-id> <person>-<device>"')
+PY
+    ;;
   status)
     st=$(zt_api GET /status) || exit 1
     nets=$(zt_api GET /unstable/controller/network) || exit 1
@@ -136,5 +217,31 @@ print(next(n.get("revision") for n in json.loads(sys.argv[1])["data"] if n["id"]
         echo "updated network $name ($ids): revision $before -> $after"
       fi
     fi
+    ;;
+  authorize|deauthorize|rename|remove)
+    id=${cmd_args[0]} new_name=${cmd_args[1]:-}
+    find_net
+    # Only an existing member: the controller would create one on a POST to an unknown ID.
+    members=$(zt_api GET "/unstable/controller/network/$nwid/member") || exit 1
+    old_name=$(python3 -I -c 'import json, sys
+m = [m for m in json.loads(sys.argv[1])["data"] if m["address"] == sys.argv[2]]
+print(m[0].get("name") or "(no name)" if m else "")' "$members" "$id")
+    [[ -n $old_name ]] || die "$id is not a member of network $net_name: the device joins first (zerotier-cli join $nwid), then shows up in make zt HOST=$server CMD=members"
+    path=/controller/network/$nwid/member/$id
+    case $cmd in
+      authorize)
+        zt_api POST "$path" "$(printf '{"authorized":true,"name":"%s"}' "$new_name")" >/dev/null || exit 1
+        echo "authorized $new_name ($id) on network $net_name: it gets its IP when the device next checks in (within a minute)" ;;
+      deauthorize)
+        zt_api POST "$path" '{"authorized":false}' >/dev/null || exit 1
+        echo "deauthorized $old_name ($id) on network $net_name: it stays listed; authorize it again to let it back in" ;;
+      rename)
+        zt_api POST "$path" "$(printf '{"name":"%s"}' "$new_name")" >/dev/null || exit 1
+        echo "renamed $id on network $net_name: $old_name -> $new_name" ;;
+      remove)
+        zt_api DELETE "$path" >/dev/null || exit 1
+        echo "removed $old_name ($id) from network $net_name"
+        echo "note: if that device is still joined it comes back within a minute, waiting for approval. To cut it off, use deauthorize; to forget it, run zerotier-cli leave $nwid on the device first." ;;
+    esac
     ;;
 esac
