@@ -31,6 +31,9 @@ jobs:
       - name: fastdl tests (download URL, CloudFront Function in node)
         run: scripts/test-fastdl.sh
 
+      - name: zerotier.sh tests (stubbed AWS, DNS, SSH; fake controller API)
+        run: scripts/test-zerotier.sh
+
       - name: yamllint
         run: pipx run yamllint --strict .
 

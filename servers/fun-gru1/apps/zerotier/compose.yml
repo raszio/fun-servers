@@ -1,0 +1,34 @@
+# App: zerotier (ZeroTier network controller: the players' virtual LAN for WC3) on fun-gru1. Spec: issue #15.
+# - Deployed only by scripts/deploy.sh from the Operator's laptop (docs/adr/0001); don't edit on the Server.
+#   Managed from the laptop with `make zt HOST=fun-gru1 CMD=...` (scripts/zerotier.sh), never by hand.
+# - Controller only: the Server joins no network (no args to the daemon, no networks.d), so no TUN device and
+#   no NET_ADMIN. Players use ZeroTier's public roots; game traffic goes peer to peer, not through here.
+# - Host network: UDP 9993 (the security group opens it to anyone, server.yml) is not NATed. The daemon also
+#   listens on TCP 9993 for its management API, but answers only loopback callers (not opened in AWS either).
+#   scripts/zerotier.sh calls it on the Server over SSH, with the token from state/authtoken.secret.
+# - entrypoint: the daemon itself with -U, not the image's entrypoint.sh. Without -U it chowns its whole home
+#   to the image's zerotier-one user (uid 999) on start and then fails to drop privileges anyway; with it the
+#   files stay root's, the daemon is PID 1 and stops cleanly on SIGTERM. The image's healthcheck needs
+#   entrypoint.sh, so it is replaced: /health answers without a token on loopback.
+# - state/: the daemon's whole home, one directory mount: identity (the controller address, part of the
+#   network ID), authtoken.secret, and controller.d/ (networks and members). Lives only on the Server and in the
+#   private backups bucket (never git: the network ID stays out of this public repo). deploy.sh never syncs
+#   over it; it restores state/ from the bucket when empty, subdirectories included. Backed up at shutdown
+#   and daily (Ansible role app_state). Losing it means a new network ID and every player rejoining.
+services:
+  controller:
+    image: zerotier/zerotier:1.14.2@sha256:575d150a0e09fbee1a7580625b361040a7f78f46cbfbe5016effe812abe202ff
+    entrypoint: ["/usr/sbin/zerotier-one", "-U"]
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./state:/var/lib/zerotier-one
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9993/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64m
