@@ -1,7 +1,10 @@
 # App cs16 image: ReHLDS + ReGameDLL_CS + Metamod-R + AMX Mod X 1.10 + Reunion + PODBot (ADR 0006), on the
 # stock game files of the legacy base image. Everything is pinned so a rebuild runs exactly what was tested:
 # images by digest (never a tag), releases by exact version + SHA-256 below, plus the upstream GPG signature
-# where there is one (ReHLDS, ReGameDLL: rehlds-release-key.asc, fingerprint in the ReHLDS README).
+# where there is one. GPG-verified: ReHLDS and ReGameDLL (rehlds-release-key.asc, fingerprint in the ReHLDS
+# README). SHA-256 only: Metamod-R signs no release; Reunion signs only its newer pre-release, not the stable
+# REUNION_VERSION pinned here; amxmodx.org publishes neither signatures nor checksums. Those SHA-256 pins are
+# trust-on-first-use: they prove the bytes have not changed since we pinned them, not who built them.
 # Bump a pin on purpose: version and checksum together, then re-run the ADR 0006 checklist.
 
 # Stage 1: download and verify the releases, laid out like /home/steam/cstrike. A wrong checksum or
@@ -21,7 +24,7 @@ ARG REUNION_VERSION=0.2.0.25
 ARG REUNION_SHA256=0f238276719274216bd169c578eac2db4e041946b8b9f0e407e41ef9d85efdf5
 COPY rehlds-release-key.asc /tmp/
 WORKDIR /dl
-RUN set -eu; gh=https://github.com/rehlds \
+RUN set -eu; gh=https://github.com/rehlds; amxx="https://www.amxmodx.org/amxxdrop/${AMXX_BUILD%.*-*}" \
  && get() { curl -fsSL --proto '=https' -o "$1" "$2"; } \
  && get rehlds.zip       "$gh/ReHLDS/releases/download/$REHLDS_VERSION/rehlds-bin-$REHLDS_VERSION.zip" \
  && get rehlds.zip.asc   "$gh/ReHLDS/releases/download/$REHLDS_VERSION/rehlds-bin-$REHLDS_VERSION.zip.asc" \
@@ -29,8 +32,8 @@ RUN set -eu; gh=https://github.com/rehlds \
  && get regamedll.zip.asc "$gh/ReGameDLL_CS/releases/download/$REGAMEDLL_VERSION/regamedll-bin-$REGAMEDLL_VERSION.zip.asc" \
  && get metamod.zip      "$gh/Metamod-R/releases/download/$METAMOD_VERSION/metamod-bin-$METAMOD_VERSION.zip" \
  && get reunion.zip      "$gh/ReUnion/releases/download/$REUNION_VERSION/reunion-$REUNION_VERSION.zip" \
- && get amxx-base.tgz    "https://www.amxmodx.org/amxxdrop/1.10/amxmodx-$AMXX_BUILD-base-linux.tar.gz" \
- && get amxx-cstrike.tgz "https://www.amxmodx.org/amxxdrop/1.10/amxmodx-$AMXX_BUILD-cstrike-linux.tar.gz" \
+ && get amxx-base.tgz    "$amxx/amxmodx-$AMXX_BUILD-base-linux.tar.gz" \
+ && get amxx-cstrike.tgz "$amxx/amxmodx-$AMXX_BUILD-cstrike-linux.tar.gz" \
  && printf '%s  %s\n' \
       "$REHLDS_SHA256" rehlds.zip  "$REGAMEDLL_SHA256" regamedll.zip  "$METAMOD_SHA256" metamod.zip \
       "$REUNION_SHA256" reunion.zip  "$AMXX_BASE_SHA256" amxx-base.tgz  "$AMXX_CSTRIKE_SHA256" amxx-cstrike.tgz \
