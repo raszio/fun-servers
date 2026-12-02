@@ -45,6 +45,49 @@
           - verify_auth.stdout_lines[0] in ['LK', 'L']   # locked: no password login possible
           - verify_auth.stdout_lines[1] == 'no'
 
+    # Run from the laptop with the Operator's own key: the same key that used to open ec2-user.
+    - name: Record the SSH target for the laptop-side checks
+      ansible.builtin.set_fact:
+        verify_ssh_target: "{{ ansible_host }}"
+
+    - name: Try SSH as the Operator and as each locked user, from the laptop
+      ansible.builtin.command: >-
+        ssh -o BatchMode=yes -o ConnectTimeout=15 -o PasswordAuthentication=no
+        {{ item }}@{{ verify_ssh_target }} true
+      loop: "{{ [operator_user] + ssh_locked_users }}"
+      register: verify_ssh
+      delegate_to: localhost
+      connection: local   # -e ansible_host=... would otherwise apply to the delegated host too
+      changed_when: false
+      failed_when: false
+
+    - name: Assert only the Operator gets in over SSH
+      ansible.builtin.assert:
+        that: >-
+          (item.item == operator_user and item.rc == 0) or
+          (item.item != operator_user and item.rc == 255 and 'Permission denied' in item.stderr)
+        fail_msg: "SSH as {{ item.item }}: rc={{ item.rc }} {{ item.stderr | trim }}"
+      loop: "{{ verify_ssh.results }}"
+      loop_control: {label: "{{ item.item }}"}
+
+    - name: Read locked users' key files and the Instance Connect hook
+      become: true
+      ansible.builtin.shell: |
+        set -o pipefail
+        {% for u in ssh_locked_users %}
+        f="$(getent passwd {{ u }} | cut -d: -f6)/.ssh/authorized_keys"
+        if [ -s "$f" ]; then echo "{{ u }} has-keys"; else echo "{{ u }} no-keys"; fi
+        {% endfor %}
+        sshd -T | awk '$1 == "authorizedkeyscommand" {print "eic", $2}'
+      register: verify_lock
+      changed_when: false
+
+    - name: Assert locked users have no keys and EC2 Instance Connect (break-glass) is still wired
+      ansible.builtin.assert:
+        that:
+          - (ssh_locked_users | map('regex_replace', '$', ' no-keys') | difference(verify_lock.stdout_lines)) == []
+          - "'eic /opt/aws/bin/eic_run_authorized_keys' in verify_lock.stdout_lines"
+
     - name: Read swap size and kernel settings
       ansible.builtin.shell: |
         set -o pipefail

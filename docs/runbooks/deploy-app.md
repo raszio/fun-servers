@@ -20,4 +20,4 @@
 
 **No AWS credentials** (testing only): `SKIP_AWS_CHECK=1 make deploy ...` skips the instance and DNS checks with a loud warning. Check the SSH host by hand first.
 
-If SSH stops working: EC2 Instance Connect as `ec2-user` from the AWS console.
+If SSH stops working: [Break-glass access](break-glass.md).

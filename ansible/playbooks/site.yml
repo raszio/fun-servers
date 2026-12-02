@@ -1,5 +1,5 @@
 # Provision a Server. Idempotent: safe to re-run whenever a role changes.
-#   first run (as ec2-user):  make bootstrap HOST=fun-gru1
+#   first run only:           make bootstrap HOST=fun-gru1  (as ec2-user, then again as raszio, which locks ec2-user)
 #   later runs (as raszio):   make provision HOST=fun-gru1   |   make check HOST=fun-gru1
 #   then:                     make verify HOST=fun-gru1
 # Never restarts dockerd: the running containers have no live-restore to survive it.
@@ -9,3 +9,4 @@
   roles:
     - base
     - docker
+    - ssh_lockdown   # last: removes ec2-user/root SSH keys once connected as the Operator
