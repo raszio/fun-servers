@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/app_state). Edit there, not here.
+# fun-app-state backup
+#   -> Uploads every <apps dir>/<app>/state/ to s3://<bucket>/<server>/<app>/state/ (sync: only changed files;
+#      the bucket is versioned, nothing is ever deleted from it here). Run by the shutdown unit and the daily
+#      timer (fun-app-state-backup.service). Exits non-zero if any App's upload failed, after trying them all.
+# fun-app-state restore <app dir name> [<file>...]
+#   -> If <apps dir>/<name>/state/ has no files (new or rebuilt Server), pulls the latest backup from
+#      s3://<bucket>/<server>/<name>/state/. Then creates every listed file that is still missing (empty),
+#      so a compose bind mount of it doesn't turn into a directory. Called by deploy.sh before `up`.
+set -euo pipefail
+# shellcheck source=/dev/null
+source "${FUN_APP_STATE_CONF:-/etc/fun-servers/app-state.env}"   # BUCKET, PREFIX, APPS_DIR, STATE_OWNER
+
+log() { printf 'fun-app-state: %s\n' "$*"; }
+die() { printf 'fun-app-state: ✗ %s\n' "$*" >&2; exit 1; }
+
+cmd=${1:-}; shift || true
+case $cmd in
+  backup)
+    failed=()
+    for state in "$APPS_DIR"/*/state; do
+      [[ -d $state && -n $(find "$state" -type f -print -quit) ]] || continue
+      name=$(basename "$(dirname "$state")")
+      if aws s3 sync --no-progress "$state/" "s3://$BUCKET/$PREFIX/$name/state/"; then
+        log "backed up $name to s3://$BUCKET/$PREFIX/$name/state/"
+      else
+        failed+=("$name")
+      fi
+    done
+    ((${#failed[@]} == 0)) || die "backup FAILED for: ${failed[*]}"
+    ;;
+  restore)
+    [[ $# -ge 1 ]] || die "usage: fun-app-state restore <app dir name> [<file>...]"
+    name=$1; shift
+    [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "bad App dir name: $name"
+    for f in "$@"; do
+      [[ $f =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "state file must be a plain name inside state/: $f"
+    done
+    state=$APPS_DIR/$name/state
+    mkdir -p "$state"
+    if [[ -z $(find "$state" -type f -print -quit) ]]; then
+      aws s3 sync --no-progress "s3://$BUCKET/$PREFIX/$name/state/" "$state/"
+      log "restored $(find "$state" -type f | wc -l) file(s) for $name from s3://$BUCKET/$PREFIX/$name/state/"
+    fi
+    for f in "$@"; do
+      [[ -d $state/$f ]] && die "$state/$f is a directory (a bind mount of a missing file?): remove it and deploy again"
+      [[ -e $state/$f ]] || { : >"$state/$f"; log "created empty $f for $name"; }
+    done
+    chown -R "$STATE_OWNER" "$state"
+    chmod 0700 "$state"
+    ;;
+  *) die "usage: fun-app-state backup | restore <app dir name> [<file>...]" ;;
+esac

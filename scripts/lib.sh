@@ -45,6 +45,9 @@ check_maps() {
 # apps_dir -> where Apps live on every Server (single source: ansible/group_vars/all.yml)
 apps_dir() { sed -n -E 's/^apps_dir:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
 
+# backups_bucket -> the private, versioned App state bucket (single source: ansible/group_vars/all.yml)
+backups_bucket() { sed -n -E 's/^backups_bucket:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
+
 # instance <server> -> "<id> <state> <public ip|None>" of the EC2 instance tagged Name=<aws_name_tag>.
 # Never hard-code instance IDs: this repo is public.
 instance() {

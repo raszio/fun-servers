@@ -1,0 +1,9 @@
+# Managed by Ansible (roles/app_state). Edit there, not here.
+[Unit]
+Description=Back up App state to the backups bucket
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/fun-app-state backup

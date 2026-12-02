@@ -18,6 +18,13 @@
 
 **Content** (maps, sounds): from the assets bucket, synced by the deploy. Adding a map: [App content](app-content.md). The first deploy of an App with content pushes all of it from the laptop (cs16: ~2.5 GB); later deploys send only changes.
 
+**App state** (cs16: bans `banned.cfg`/`listip.cfg`, `csstats.dat`, `vault.ini`): every file compose mounts from `./state/` lives in `<apps dir>/<app>/state/` on the Server, never in git (bans hold player IPs). Deploys never overwrite it. It is uploaded to `s3://fun-backups-sa-east-1/<server>/<app>/state/` when the Server shuts down and daily (`fun-app-state backup`, Ansible role `app_state`).
+- Back up now: `ssh raszio@<dns name> sudo fun-app-state backup`.
+- Rebuilt Server: just deploy. An empty `state/` is restored from the latest backup before the container starts.
+- Roll back to an older backup (versions kept 30 days): `aws s3api list-object-versions --bucket fun-backups-sa-east-1 --prefix <server>/<app>/state/`, download the version you want (`aws s3api get-object --version-id ...`), copy it over the file in `state/` on the Server, then `docker compose -p <app> restart` in the App folder.
+- Bans only reach `banned.cfg`/`listip.cfg` when written: after `banid`/`addip`, run `writeid`/`writeip` (RCON).
+- First-time AWS setup (once, re-runnable): `scripts/aws-backups-bucket-setup.sh`, then `scripts/aws-server-role-setup.sh <server>`, then `make provision HOST=<server>`.
+
 **Stop the Server**: `make stop HOST=fun-gru1` (asks first). Starting is always the n8n form.
 
 **No AWS credentials** (testing only): `SKIP_AWS_CHECK=1 make deploy ...` skips the instance and DNS checks with a loud warning. Check the SSH host by hand first.

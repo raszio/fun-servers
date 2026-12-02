@@ -1,0 +1,45 @@
+# App state backup (issue #6): fun-app-state backs up every App's state/ to the private backups bucket
+# at shutdown and daily, and restores it on deploy. Credentials come from the instance role
+# (scripts/aws-server-role-setup.sh), never from keys on the Server.
+- name: AWS CLI (talks to S3 with the instance role)
+  ansible.builtin.dnf:
+    name: awscli-2
+    state: present
+
+- name: App state config directory
+  ansible.builtin.file:
+    path: /etc/fun-servers
+    state: directory
+    mode: "0755"
+
+- name: App state config (bucket, this Server's prefix, apps dir)
+  ansible.builtin.template:
+    src: app-state.env.j2
+    dest: /etc/fun-servers/app-state.env
+    mode: "0644"
+
+- name: App state script
+  ansible.builtin.copy:
+    src: fun-app-state
+    dest: /usr/local/bin/fun-app-state
+    mode: "0755"
+
+- name: App state units (backup at shutdown, daily backup)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [fun-app-state-shutdown.service, fun-app-state-backup.service, fun-app-state-backup.timer]
+  notify: Reload systemd
+
+- name: Load new units before enabling them
+  ansible.builtin.meta: flush_handlers
+
+# Started = armed: its ExecStop runs the backup when the Server shuts down.
+- name: Enable shutdown backup and daily backup timer
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [fun-app-state-shutdown.service, fun-app-state-backup.timer]
+  ignore_errors: "{{ ansible_check_mode }}"   # fresh Server: user/package/unit not there yet in check mode

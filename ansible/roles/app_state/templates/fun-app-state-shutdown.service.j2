@@ -1,0 +1,17 @@
+# Managed by Ansible (roles/app_state). Edit there, not here.
+# Does nothing at boot; its ExecStop uploads App state when the Server stops (it's stopped often).
+# After= docker and the network: at shutdown, units stop in reverse order, so this runs while both are up.
+[Unit]
+Description=Back up App state to the backups bucket at shutdown
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/fun-app-state backup
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

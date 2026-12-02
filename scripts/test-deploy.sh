@@ -172,6 +172,31 @@ check "--name/--port deploy side by side in their own folder and port" \
         && grep -qE "(^| )demo-test( |$)" "$sb/ssh.log"'
 rm -rf "$sb"
 
+# --- deploy: App state (issue #6) ------------------------------------------------------
+new_sandbox
+cat >"$sb/repo/servers/test-srv/apps/demo/compose.yml" <<'YML'
+services:
+  game:
+    volumes:
+      - ./rendered/game.cfg:/srv/game.cfg:ro
+      - ./state/banned.cfg:/srv/banned.cfg
+      - "./state/csstats.dat:/srv/data/csstats.dat"
+YML
+git -C "$sb/repo" commit -qam "demo has state"
+run scripts/deploy.sh --name demo-test test-srv demo
+check "deploy has the Server restore the state files compose mounts, before compose up" \
+  eval 'succeeded && grep -qE "demo-test .*banned.cfg csstats.dat" "$sb/ssh.log" \
+        && awk "/fun-app-state restore/{r=NR} /compose .*up -d/{u=NR} END{exit !(r && u && r<u)}" "$sb/ssh.stdin"'
+check "deploy never syncs over or deletes the App's state/ on the Server" \
+  eval 'grep -v "/rendered/$" "$sb/rsync.log" | grep -q -- "--exclude=/state/"'
+rm -rf "$sb"
+
+new_sandbox
+run scripts/deploy.sh test-srv demo
+check "an App without state mounts restores nothing" \
+  eval 'succeeded && ! grep -q "banned.cfg" "$sb/ssh.log"'
+rm -rf "$sb"
+
 new_sandbox
 printf 'RCON_PASSWORD=rcon-new-1\nAMX_ADMIN_PASSWORD=amx-new-2\nADMIN_STEAMID=REPLACE_ME\n' >"$sb/secrets.plain"
 run scripts/deploy.sh test-srv demo

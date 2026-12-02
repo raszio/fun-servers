@@ -13,6 +13,9 @@
 #   from server.yml>/<prefix>/ into a cache on this laptop, refuses if a map named in mapcycle.txt or
 #   maps.ini is neither in that content nor in stock-maps.txt, then rsyncs it to <app dir>/content/ on
 #   the Server (exact mirror). Pushed from the laptop: the Server has no AWS credentials.
+# - App state (bans, stats): files compose mounts from ./state/ live in <app dir>/state/ on the Server and are
+#   never synced over. Before `up`, the Server's fun-app-state (Ansible role app_state) restores them from the
+#   backups bucket if state/ is empty (rebuilt Server), and creates any still missing as empty files.
 # - Refuses to touch a compose project that has containers not deployed from this App folder.
 # Never rolls back by itself: rollback is `git revert` + deploy again.
 source "$(dirname "$0")/lib.sh"
@@ -59,6 +62,8 @@ render_templates "$work/secrets.env" "$work/app" "$work/rendered" || die "render
 find "$work/app" -name '*.template' -delete
 rm -f "$work/app/secrets.sops.env"
 [[ -z $port ]] || printf 'GAME_PORT=%s\n' "$port" >"$work/app/.env"
+# State files = every bind mount source under ./state/ in compose.yml
+mapfile -t state_files < <(sed -n -E 's#^[[:space:]]*-[[:space:]]*"?\./state/([^:"]+):.*#\1#p' "$work/app/compose.yml" 2>/dev/null)
 
 content=''
 if [[ -f $work/app/content.yml ]]; then
@@ -74,7 +79,8 @@ if [[ -f $work/app/content.yml ]]; then
 fi
 
 log "syncing $src@$(git rev-parse --short HEAD) to $target:$dir"
-rsync -rlt --delete --chmod=D0755,F0644 --exclude=/rendered/ --exclude=/logs/ --exclude=/content/ "$work/app/" "$target:$dir/"
+rsync -rlt --delete --chmod=D0755,F0644 --exclude=/rendered/ --exclude=/logs/ --exclude=/state/ --exclude=/content/ \
+  "$work/app/" "$target:$dir/"
 if [[ -n $content ]]; then
   log "syncing App content to $target:$dir/content/"
   rsync -rlt --delete --chmod=D0755,F0644 "$content/" "$target:$dir/content/"
@@ -83,9 +89,9 @@ rsync -rlt --delete --rsync-path="sudo rsync" --chown=1000:1000 --chmod=D0700,F0
   "$work/rendered/" "$target:$dir/rendered/"
 
 log "docker compose up (project $name)"
-ssh "$target" bash -s -- "$name" "$dir" <<'REMOTE'
+ssh "$target" bash -s -- "$name" "$dir" "${state_files[@]}" <<'REMOTE'
 set -euo pipefail
-name=$1 dir=$2
+name=$1 dir=$2; shift 2
 cd "$dir"
 exec 9>"/tmp/fun-deploy-$name.lock"
 flock -n 9 || { echo "✗ another deploy of $name is running" >&2; exit 1; }
@@ -96,6 +102,11 @@ foreign=$(docker ps -a --filter "label=com.docker.compose.project=$name" \
 sudo install -d -o 1000 -g 1000 -m 0750 logs
 sudo chown -R 1000:1000 rendered
 sudo chmod 0700 rendered
+# State: restore from the backups bucket if empty, create missing files (else compose makes them dirs)
+if [[ $# -gt 0 ]]; then
+  command -v fun-app-state >/dev/null || { echo "✗ fun-app-state missing on this Server: run make provision first" >&2; exit 1; }
+  sudo fun-app-state restore "$name" "$@"
+fi
 docker compose -p "$name" config -q
 docker compose -p "$name" up -d --build --remove-orphans
 docker compose -p "$name" ps

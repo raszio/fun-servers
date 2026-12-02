@@ -48,6 +48,7 @@ lint: ## Same checks as CI (needs shellcheck, yamllint, ansible-lint)
 	scripts/check-repo.sh
 	scripts/test-check-repo.sh
 	scripts/test-deploy.sh
+	scripts/test-app-state.sh
 	yamllint --strict .
-	shellcheck -x -P scripts scripts/*.sh
+	shellcheck -x -P scripts scripts/*.sh ansible/roles/app_state/files/fun-app-state
 	cd ansible && ansible-lint --project-dir . playbooks/site.yml playbooks/verify.yml
