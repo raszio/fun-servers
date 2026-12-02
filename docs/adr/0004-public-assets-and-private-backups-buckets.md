@@ -10,5 +10,5 @@ Business buckets are not used for fun content: a public game asset must never sh
 ## Consequences
 
 - Two bucket policies with opposite postures; keep each bucket single-purpose so a policy change can't expose the other's content.
-- Real bucket names stay out of this public repo where they would reveal account details; scripts take them from the Operator's environment. Names that reveal nothing, like `fun-backups-sa-east-1` (`backups_bucket` in `ansible/group_vars/all.yml`), may be committed.
+- Both bucket names are committed, and scripts read them from the repo: `assets_bucket` in `servers/<server>/server.yml` (`fun-app-assets-sa-east-1`) and `backups_bucket` in `ansible/group_vars/all.yml` (`fun-backups-sa-east-1`). That is safe because the names reveal nothing: no account ID, no Operator name. A bucket name that would reveal account details must not be committed. Such a bucket would get a neutral name instead.
 - Each Server reaches the backups bucket only through its instance role, limited to its own `<server>/` prefix and without delete (`scripts/aws-server-role-setup.sh`).

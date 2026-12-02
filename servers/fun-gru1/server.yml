@@ -1,19 +1,24 @@
 # Server: fun-gru1 (DNS: fun-gru1.davi.dev.br)
 # Public repo: no account IDs, instance IDs or IPs here. Those live in the Operator's AWS CLI profile and notes.
-name: fun-gru1
-provider: aws
+# Scripts read region, dns, aws_name_tag and assets_bucket (scripts/lib.sh server_cfg). Every other key is
+# documentation only: it describes the Server, and changing it changes nothing.
+name: fun-gru1               # doc only: the folder name is what scripts and Ansible use
+provider: aws                # doc only
 region: sa-east-1
-location: GRU                # IATA code of the region's airport
-instance_type: t3.micro
-os: amazon-linux-2023
+location: GRU                # doc only: IATA code of the region's airport
+instance_type: t3.micro      # doc only: set in AWS, not from here
+os: amazon-linux-2023        # doc only
 dns: fun-gru1.davi.dev.br    # Cloudflare record, rewritten on every start (docs/adr/0003)
-ip: none                     # no Elastic IP: the public IP changes on every start (docs/adr/0003)
-start: n8n-form              # mostly stopped; the Operator's n8n form starts it and updates DNS
-aws_name_tag: cs16           # EC2 Name tag: scripts/deploy.sh and server.sh find the instance by it (never by ID)
+ip: none                     # doc only: no Elastic IP, the public IP changes on every start (docs/adr/0003)
+start: n8n-form              # doc only: mostly stopped; the Operator's n8n form starts it and updates DNS
+# EC2 Name tag: scripts/deploy.sh and server.sh find the instance by it (never by ID). It is named after
+# the App, not the Server, because the instance predates fun-servers (it was the cs16 box) and the
+# Operator's n8n start form finds it by this tag. Rename it only together with the n8n form.
+aws_name_tag: cs16
 assets_bucket: fun-app-assets-sa-east-1   # public fun assets bucket (docs/adr/0004): scripts/aws-assets-bucket-setup.sh
-backups: true               # App state goes to the private fun backups bucket (docs/adr/0004)
+backups: true                # doc only: App state goes to the private fun backups bucket (docs/adr/0004)
 
-# Expected security group rules (keep this list in sync; changes: docs/runbooks/cutover-cs16.md step 4).
+# Doc only: expected security group rules (keep this list in sync; changes: docs/runbooks/cutover-cs16.md step 4).
 # There was never a 27016 rule: cs16-test was only reachable from the Server itself.
 # OPERATOR_IPS is a placeholder: the real allowlist is never committed.
 firewall:
