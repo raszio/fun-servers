@@ -318,6 +318,40 @@ check "SKIP_AWS_CHECK=1 deploys without AWS, with a loud warning" \
   eval 'succeeded && says "SKIP_AWS_CHECK=1: NOT checking" && [[ ! -e $sb/aws.log ]] && remote demo/rendered/game.cfg >/dev/null'
 rm -rf "$sb"
 
+# --- deploy: the real cs16 App's Reunion salt (issue #12) ------------------------------
+# cs16_secrets <REUNION_SALT line or nothing>: the cs16 App, minus its content (not under test here).
+cs16_secrets() {
+  printf 'RCON_PASSWORD=rcon-new-1\nAMX_ADMIN_PASSWORD=amx-new-2\nADMIN_STEAMID=STEAM_0:1:42\n%s' "$1" >"$sb/secrets.plain"
+  git -C "$sb/repo" rm -q servers/fun-gru1/apps/cs16/content.yml
+  git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qm "cs16 without content"
+}
+salt=0123456789abcdef0123456789abcdef
+
+new_sandbox
+cs16_secrets "REUNION_SALT=$salt"$'\n'
+run scripts/deploy.sh fun-gru1 cs16
+check "cs16 deploy renders reunion.cfg with REUNION_SALT as Reunion's hash salt" \
+  eval 'succeeded && remote cs16/rendered/reunion.cfg | grep -qx "SteamIdHashSalt = $salt"'
+check "cs16 lets plain protocol 47/48 clients in, with an ID by IP (Reunion type 3)" \
+  eval 'remote cs16/rendered/reunion.cfg | grep -qx "cid_NoSteam47 = 3" && remote cs16/rendered/reunion.cfg | grep -qx "cid_NoSteam48 = 3"'
+rm -rf "$sb"
+
+new_sandbox
+cs16_secrets $'REUNION_SALT=REPLACE_ME\n'
+run scripts/deploy.sh fun-gru1 cs16
+check "cs16 deploy refuses while REUNION_SALT is REPLACE_ME (never Reunion unsalted)" \
+  eval 'refused && says "REUNION_SALT" && no_ssh'
+check "a required secret left REPLACE_ME is one error, not also a dropped-line warning" \
+  eval 'says "requires REUNION_SALT" && ! says "dropped line"'
+rm -rf "$sb"
+
+new_sandbox
+cs16_secrets ''
+run scripts/deploy.sh fun-gru1 cs16
+check "cs16 deploy refuses when the secrets have no REUNION_SALT" \
+  eval 'refused && says "REUNION_SALT" && no_ssh'
+rm -rf "$sb"
+
 # --- deploy: App content from the assets bucket -----------------------------------
 new_sandbox
 with_content

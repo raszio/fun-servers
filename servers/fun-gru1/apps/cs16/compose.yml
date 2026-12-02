@@ -4,7 +4,7 @@
 #   No top-level `name:` on purpose, so a hand-run `docker compose` in cs16-test/ can't act on project cs16.
 # - GAME_PORT: from the .env deploy.sh writes next to this file (--port); 27015 otherwise. HLDS binds the
 #   same port inside, so the server advertises the port players actually use. UDP only: RCON is UDP too.
-# - Secrets: rendered/ (server.cfg, users.ini) is written by deploy.sh from secrets.sops.env,
+# - Secrets: rendered/ (server.cfg, users.ini, reunion.cfg) is written by deploy.sh from secrets.sops.env,
 #   dir 0700 / files 0600, owned by uid 1000 (the image's steam user).
 # - content/: custom maps/sounds/sprites from the fun assets bucket (content.yml), mirrored by deploy.sh and
 #   mounted read-only as cstrike_downloads, which HLDS searches after cstrike/. A directory mount, so new
@@ -12,7 +12,7 @@
 # - state/: bans (banned.cfg, listip.cfg: written by `writeid`/`writeip`) and AMX stats/vault. Lives only on the
 #   Server and in the private backups bucket (never git: bans hold player IPs). deploy.sh never syncs over it;
 #   it restores state/ from the bucket when empty. Backed up at shutdown and daily (Ansible role app_state).
-#   Single-file mounts: the image keeps other files (GeoIP.dat, lang/) in the same directories.
+#   Single-file mounts: the image keeps other files (GeoLite2-Country.mmdb, lang/) in the same directories.
 # - logs/: HLDS logs (server.cfg turns logging on); files older than 14 days are removed daily (Ansible).
 services:
   hlds:
@@ -26,6 +26,7 @@ services:
     volumes:
       - ./rendered/server.cfg:/home/steam/cstrike/cstrike/server.cfg:ro
       - ./rendered/users.ini:/home/steam/cstrike/cstrike/addons/amxmodx/configs/users.ini:ro
+      - ./rendered/reunion.cfg:/home/steam/cstrike/cstrike/reunion.cfg:ro
       - ./logs:/home/steam/cstrike/cstrike/logs
       - ./content:/home/steam/cstrike/cstrike_downloads:ro
       - ./state/banned.cfg:/home/steam/cstrike/cstrike/banned.cfg
