@@ -341,6 +341,8 @@ cs16_secrets $'REUNION_SALT=REPLACE_ME\n'
 run scripts/deploy.sh fun-gru1 cs16
 check "cs16 deploy refuses while REUNION_SALT is REPLACE_ME (never Reunion unsalted)" \
   eval 'refused && says "REUNION_SALT" && no_ssh'
+check "a required secret left REPLACE_ME is one error, not also a dropped-line warning" \
+  eval 'says "requires REUNION_SALT" && ! says "dropped line"'
 rm -rf "$sb"
 
 new_sandbox

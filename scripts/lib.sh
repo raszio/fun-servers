@@ -152,13 +152,14 @@ for tpl in sorted(src.rglob("*.template")):
     rel = tpl.relative_to(src)
     lines = []
     for n, line in enumerate(tpl.read_text().splitlines(keepends=True), 1):
-        keys = [k for k, _ in ph.findall(line)]
-        errors += [f"{rel}:{n} uses ${{{k}}} but the secrets file has no {k}" for k in keys if k not in env]
+        found = ph.findall(line)
+        errors += [f"{rel}:{n} uses ${{{k}}} but the secrets file has no {k}" for k, _ in found if k not in env]
         errors += [f"{rel}:{n} requires {k}, but it is REPLACE_ME (set it with sops)"
-                   for k, req in ph.findall(line) if req and env.get(k) == "REPLACE_ME"]
-        unset = [k for k in keys if env.get(k) == "REPLACE_ME"]
-        if unset:
-            print(f"!! {', '.join(unset)} is REPLACE_ME: dropped line {n} of {rel} (set it with sops)", file=sys.stderr)
+                   for k, req in found if req and env.get(k) == "REPLACE_ME"]
+        unset = [k for k, req in found if not req and env.get(k) == "REPLACE_ME"]
+        if any(env.get(k) == "REPLACE_ME" for k, _ in found):
+            if unset:  # a required one is already an error above: one message per cause
+                print(f"!! {', '.join(unset)} is REPLACE_ME: dropped line {n} of {rel} (set it with sops)", file=sys.stderr)
             continue
         lines.append(ph.sub(lambda m: env.get(m.group(1), ""), line))
     dest = out / str(rel)[: -len(".template")]
