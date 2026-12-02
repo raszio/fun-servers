@@ -22,6 +22,11 @@ new_sandbox() {
   printf '{"address":"aaaaaaaaaa","online":true,"version":"1.14.2"}' >"$sb/api/GET_status"
   printf '{"data":[{"id":"aaaaaaaaaa000001","name":"wc3","meta":{"totalMemberCount":3,"authorizedMemberCount":2}}],"meta":{"networkCount":1}}' \
     >"$sb/api/GET_unstable_controller_network"
+  # Its members: bbbbbbbbb1 and bbbbbbbbb3 are online (in the controller's peer table, next to a root server).
+  printf '{"data":[{"id":"bbbbbbbbb1","address":"bbbbbbbbb1","authorized":true},{"id":"bbbbbbbbb2","address":"bbbbbbbbb2","authorized":true},{"id":"bbbbbbbbb3","address":"bbbbbbbbb3","authorized":false}],"meta":{"totalCount":3,"authorizedCount":2}}' \
+    >"$sb/api/GET_unstable_controller_network_aaaaaaaaaa000001_member"
+  printf '[{"address":"cccccccccc","role":"PLANET"},{"address":"bbbbbbbbb1","role":"LEAF"},{"address":"bbbbbbbbb3","role":"LEAF"}]' \
+    >"$sb/api/GET_peer"
 
   cat >"$sb/bin/aws" <<'SH'
 #!/usr/bin/env bash
@@ -123,6 +128,8 @@ check "status says the controller is up, with its address and version" \
   eval 'succeeded && says "controller: up" && says "aaaaaaaaaa" && says "1\.14\.2"'
 check "status lists each network: ID, name and authorized/total members" \
   eval 'grep -qE "aaaaaaaaaa000001 +wc3 +2/3" <<<"$out"'
+check "status shows the committed network's ID and how many of its members are online (in the peer table)" \
+  eval 'says "network wc3: aaaaaaaaaa000001, 2 of 3 members online"'
 check "status SSHes to the Server by its DNS name and reads the API with GETs only" \
   eval 'grep -q "fun-gru1.davi.dev.br" "$sb/ssh.log" && ! grep -qv "^GET " "$sb/api.log"'
 check "the auth token is read on the Server and sent to the API, never through the laptop" \
@@ -134,6 +141,8 @@ printf '{"data":[],"meta":{"networkCount":0}}' >"$sb/api/GET_unstable_controller
 run fun-gru1 status
 check "status of a controller with no network says so" \
   eval 'succeeded && says "controller: up" && says "no networks"'
+check "status says the committed network isn't created yet, pointing to apply" \
+  eval 'says "network wc3: not on the controller" && says "CMD=apply"'
 rm -rf "$sb"
 
 new_sandbox
@@ -148,6 +157,85 @@ rm "$sb/token"
 run fun-gru1 status
 check "status before the controller ever started says to deploy it, and fails" \
   eval 'refused && says "never started" && says "deploy" && [[ ! -e $sb/api.log ]]'
+rm -rf "$sb"
+
+# --- apply ----------------------------------------------------------------------------
+# sent <method> <path>: the JSON body of the last such request the controller got
+sent() { awk -v m="$1" -v p="$2" '$1 == m && $2 == p {b = substr($0, length(m p) + 3)} END {print b}' "$sb/api.log"; }
+# body_is_the_definition <body>: the body is exactly the committed definition, and carries the range and rules
+# of issue #15 (literals here, the rules as the official compiler output them for 1.14.2).
+body_is_the_definition() {
+  python3 -I - "$1" "$sb/repo/servers/fun-gru1/apps/zerotier/network.json" <<'PY'
+import json, sys
+b = json.loads(sys.argv[1]); d = json.load(open(sys.argv[2]))
+assert b == d, "body differs from network.json"
+assert b["name"] == "wc3" and b["private"] is True and b["enableBroadcast"] is True
+assert b["v4AssignMode"] == {"zt": True}
+assert b["ipAssignmentPools"] == [{"ipRangeStart": "10.147.29.1", "ipRangeEnd": "10.147.29.254"}]
+assert b["routes"] == [{"target": "10.147.29.0/24", "via": None}]
+r = b["rules"]
+assert r[:3] == [{"type": "MATCH_ETHERTYPE", "not": True, "or": False, "etherType": 2048},
+                 {"type": "MATCH_ETHERTYPE", "not": True, "or": False, "etherType": 2054},
+                 {"type": "ACTION_DROP"}]
+assert r[-1] == {"type": "ACTION_DROP"}
+for proto in (6, 17):
+    for port in ("MATCH_IP_DEST_PORT_RANGE", "MATCH_IP_SOURCE_PORT_RANGE"):
+        assert any(r[i] == {"type": "MATCH_IP_PROTOCOL", "not": False, "or": False, "ipProtocol": proto}
+                   and r[i + 1] == {"type": port, "not": False, "or": False, "start": 6112, "end": 6112}
+                   and r[i + 2] == {"type": "ACTION_ACCEPT"} for i in range(len(r) - 2)), (proto, port)
+assert {"type": "MATCH_IP_PROTOCOL", "not": False, "or": False, "ipProtocol": 1} in r
+assert {"type": "MATCH_ETHERTYPE", "not": False, "or": False, "etherType": 2054} in r
+assert len(r) == 20
+PY
+}
+
+new_sandbox
+printf '{"data":[],"meta":{"networkCount":0}}' >"$sb/api/GET_unstable_controller_network"
+printf '{"id":"aaaaaaaaaa000002","name":"wc3","revision":1}' >"$sb/api/POST_controller_network_aaaaaaaaaa______"
+run fun-gru1 apply
+check "apply creates the network when the controller has none with that name, and prints its ID" \
+  eval 'succeeded && says "created" && says "aaaaaaaaaa000002" && grep -q "^POST /controller/network/aaaaaaaaaa______ " "$sb/api.log"'
+check "apply creates it from the committed definition: name, private, 10.147.29.0/24 pool and route, rules" \
+  eval 'body_is_the_definition "$(sent POST /controller/network/aaaaaaaaaa______)"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"id":"aaaaaaaaaa000001","name":"wc3","revision":5}' >"$sb/api/POST_controller_network_aaaaaaaaaa000001"
+run fun-gru1 apply
+check "apply updates the network found by name, by its ID, and creates nothing" \
+  eval 'succeeded && says "updated" && says "aaaaaaaaaa000001" && ! grep -q "______" "$sb/api.log"'
+check "apply updates it with the committed definition" \
+  eval 'body_is_the_definition "$(sent POST /controller/network/aaaaaaaaaa000001)"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"data":[{"id":"aaaaaaaaaa000001","name":"wc3","revision":4}],"meta":{"networkCount":1}}' \
+  >"$sb/api/GET_unstable_controller_network"
+printf '{"id":"aaaaaaaaaa000001","name":"wc3","revision":4}' >"$sb/api/POST_controller_network_aaaaaaaaaa000001"
+run fun-gru1 apply
+check "apply when the network already matches says so (the controller kept its revision)" \
+  eval 'succeeded && says "already matches" && ! says "updated"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"data":[{"id":"aaaaaaaaaa000001","name":"wc3"},{"id":"aaaaaaaaaa000003","name":"wc3"}],"meta":{"networkCount":2}}' \
+  >"$sb/api/GET_unstable_controller_network"
+run fun-gru1 apply
+check "apply refuses when more than one network has the name, and changes nothing" \
+  eval 'refused && says "2 networks named wc3" && says "aaaaaaaaaa000003" && ! grep -q "^POST" "$sb/api.log"'
+rm -rf "$sb"
+
+new_sandbox
+touch "$sb/api.down"
+run fun-gru1 apply
+check "apply with the controller down fails and posts nothing" \
+  eval 'refused && says "controller: down" && ! grep -qs "^POST" "$sb/api.log"'
+rm -rf "$sb"
+
+new_sandbox
+printf '{"name":' >"$sb/repo/servers/fun-gru1/apps/zerotier/network.json"
+run fun-gru1 apply
+check "apply refuses a broken definition before any SSH" eval 'refused && says "network.json" && no_ssh'
 rm -rf "$sb"
 
 ((fail)) && exit 1

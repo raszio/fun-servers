@@ -292,6 +292,14 @@ check "an App without state mounts restores nothing" \
   eval 'succeeded && ! grep -q "banned.cfg" "$sb/ssh.log" && ! grep -qs "fun-app-state" "$sb/sudo.log"'
 rm -rf "$sb"
 
+new_sandbox
+printf '{"name": "lan", "routes": [{"target": "10.147.29.0/24"}]}\n' >"$sb/repo/servers/test-srv/apps/demo/network.json"
+git -C "$sb/repo" add -A && git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qm "a data file in the App"
+run scripts/deploy.sh test-srv demo
+check "a plain data file in the App folder (zerotier's network.json) deploys, shipped as committed" \
+  eval 'succeeded && remote demo/network.json | grep -q "\"lan\""'
+rm -rf "$sb"
+
 # --- deploy: App state as a whole directory (issue #16) --------------------------------
 new_sandbox
 cat >"$sb/repo/servers/test-srv/apps/demo/compose.yml" <<'YML'
