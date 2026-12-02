@@ -132,6 +132,8 @@ preflight() {
 #   Every <src>/**/X.template becomes <out>/X with ${KEY} replaced by KEY's value from the dotenv file.
 #   - a KEY missing from the secrets file is an error;
 #   - a value of REPLACE_ME (not set yet by the Operator) drops the whole line, with a warning;
+#   - ${KEY:?} (as in the shell: required) is the same, except that REPLACE_ME is an error too. For settings
+#     that must never go out unset, e.g. Reunion's SteamIdHashSalt;
 #   - values must be [A-Za-z0-9_.:@+/=-] only, so they can't break out of a quoted cfg/ini value.
 render_templates() {
   python3 -I - "$@" <<'PY'
@@ -145,13 +147,15 @@ for line in open(env_file):
         env[k] = v
 errors = [f"secret {k} has characters outside [A-Za-z0-9_.:@+/=-]" for k, v in env.items()
           if not re.fullmatch(r"[A-Za-z0-9_.:@+/=-]+", v)]
-ph = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+ph = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:\?)?\}")
 for tpl in sorted(src.rglob("*.template")):
     rel = tpl.relative_to(src)
     lines = []
     for n, line in enumerate(tpl.read_text().splitlines(keepends=True), 1):
-        keys = ph.findall(line)
+        keys = [k for k, _ in ph.findall(line)]
         errors += [f"{rel}:{n} uses ${{{k}}} but the secrets file has no {k}" for k in keys if k not in env]
+        errors += [f"{rel}:{n} requires {k}, but it is REPLACE_ME (set it with sops)"
+                   for k, req in ph.findall(line) if req and env.get(k) == "REPLACE_ME"]
         unset = [k for k in keys if env.get(k) == "REPLACE_ME"]
         if unset:
             print(f"!! {', '.join(unset)} is REPLACE_ME: dropped line {n} of {rel} (set it with sops)", file=sys.stderr)
