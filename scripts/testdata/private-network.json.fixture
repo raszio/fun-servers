@@ -1,0 +1,2 @@
+{"name": "x", "ipAssignmentPools": [{"ipRangeStart": "10.147.29.1", "ipRangeEnd": "10.147.29.254"}],
+ "routes": [{"target": "10.147.29.0/24", "via": null}]}

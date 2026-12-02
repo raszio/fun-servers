@@ -30,7 +30,12 @@ done < <(git grep -n -I -E 'arn:aws[a-z-]*:[^:]*:[^:]*:[0-9]{12}|(^|[^A-Za-z0-9-
 
 # 4. No IP addresses in Server declarations or Ansible (no fixed IP; SSH allowlist lives in AWS only)
 #    A Dockerfile `ARG <NAME>_VERSION=a.b.c.d` is a release version (ReHLDS, Reunion...), not an IP.
+#    A ZeroTier network definition (servers/**/network.json) holds its virtual LAN's private 10.x range: allowed
+#    there, and only 10.x.
 while IFS= read -r hit; do
+  line=$(sed -E 's/^[^:]+:[0-9]+://' <<<"$hit")
+  [[ ${hit%%:*} == servers/*/network.json ]] \
+    && ! grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' <<<"$line" | grep -qvE '^10\.' && continue
   err "${hit%%:*}: IP address in a public repo ($(sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//' <<<"$hit"))"
 done < <(git grep -n -I -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}' -- 'servers/' 'templates/' 'ansible/' \
   | grep -v -E '(^|[^0-9.])(0\.0\.0\.0|127\.0\.0\.1)([^0-9.]|$)' \
@@ -42,6 +47,12 @@ while IFS= read -r hit; do
   err "${hit%%:*}: image not pinned by digest ($(sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//' <<<"$hit")); use name@sha256:..."
 done < <(git grep -n -I -E '^[[:space:]]*(FROM|image:)[[:space:]]' -- 'servers/**/Dockerfile' 'servers/**/*compose*.yml' \
   | grep -v -E '@sha256:[0-9a-f]{64}' | grep -v -E ':[[:space:]]*FROM[[:space:]]+scratch([[:space:]]|$)')
+
+# 6. ZeroTier flow rules are the compiler's output for their source: rules and rulesSource of every
+#    servers/**/network.json match the pair recorded by scripts/zerotier-rules.sh (it explains why a record).
+while IFS= read -r f; do
+  msg=$(scripts/zerotier-rules.sh --check "$f" 2>&1) || err "${msg#✗ }"
+done < <(git ls-files 'servers/**/network.json')
 
 ((fail)) && exit 1
 echo "✓ repo checks passed"

@@ -17,9 +17,10 @@
 #   from server.yml>/<prefix>/ into a cache on this laptop, refuses if a map named in mapcycle.txt or
 #   maps.ini is neither in that content nor in stock-maps.txt, then rsyncs it to <app dir>/content/ on
 #   the Server (exact mirror). Pushed from the laptop: the Server has no AWS credentials.
-# - App state (bans, stats): files compose mounts from ./state/ live in <app dir>/state/ on the Server and are
-#   never synced over. Before `up`, the Server's fun-app-state (Ansible role app_state) restores them from the
-#   backups bucket if state/ is empty (rebuilt Server), and creates any still missing as empty files.
+# - App state (bans, stats, a controller's database): files compose mounts from ./state/, or ./state itself as
+#   one directory mount, live in <app dir>/state/ on the Server and are never synced over. Before `up`, the
+#   Server's fun-app-state (Ansible role app_state) restores state/ from the backups bucket if it is empty
+#   (rebuilt Server), subdirectories included, and creates any listed file still missing as an empty file.
 # - Refuses to touch a compose project that has containers not deployed from this App folder.
 # Never rolls back by itself: rollback is `git revert` + deploy again.
 source "$(dirname "$0")/lib.sh"
@@ -70,8 +71,11 @@ rendered_hash=${rendered_hash%% *}
 find "$work/app" -name '*.template' -delete
 rm -f "$work/app/secrets.sops.env"
 [[ -z $port ]] || printf 'GAME_PORT=%s\n' "$port" >"$work/app/.env"
-# State files = every bind mount source under ./state/ in compose.yml
+# State files = every bind mount source under ./state/ in compose.yml. A mount of ./state itself (an App whose
+# state is a directory tree) lists no files but still needs the restore.
 mapfile -t state_files < <(sed -n -E 's#^[[:space:]]*-[[:space:]]*"?\./state/([^:"]+):.*#\1#p' "$work/app/compose.yml" 2>/dev/null)
+state_dir=0
+grep -qE '^[[:space:]]*-[[:space:]]*"?\./state/?:' "$work/app/compose.yml" 2>/dev/null && state_dir=1
 
 content=''
 if [[ -f $work/app/content.yml ]]; then
@@ -103,9 +107,9 @@ rendered_synced=0
 grep -qE '^(<f|\*deleting)' <<<"$rendered_changes" && rendered_synced=1
 
 log "docker compose up (project $name)"
-ssh "$target" bash -s -- "$name" "$dir" "$rendered_hash" "$rendered_synced" "${state_files[@]}" <<'REMOTE'
+ssh "$target" bash -s -- "$name" "$dir" "$rendered_hash" "$rendered_synced" "$state_dir" "${state_files[@]}" <<'REMOTE'
 set -euo pipefail
-name=$1 dir=$2 rendered_hash=$3 rendered_synced=$4; shift 4
+name=$1 dir=$2 rendered_hash=$3 rendered_synced=$4 state_dir=$5; shift 5
 cd "$dir"
 exec 9>"/tmp/fun-deploy-$name.lock"
 flock -n 9 || { echo "✗ another deploy of $name is running" >&2; exit 1; }
@@ -115,7 +119,7 @@ foreign=$(docker ps -a --filter "label=com.docker.compose.project=$name" \
 [[ -z $foreign ]] || { echo "✗ compose project $name has containers not deployed from $dir: $foreign. Refusing; use --name for a side-by-side deploy." >&2; exit 1; }
 sudo install -d -o 1000 -g 1000 -m 0750 logs
 # State: restore from the backups bucket if empty, create missing files (else compose makes them dirs)
-if [[ $# -gt 0 ]]; then
+if [[ $# -gt 0 || $state_dir == 1 ]]; then
   command -v fun-app-state >/dev/null || { echo "✗ fun-app-state missing on this Server: run make provision first" >&2; exit 1; }
   sudo fun-app-state restore "$name" "$@"
 fi

@@ -84,6 +84,38 @@ check "restore that can't read the bucket fails and creates nothing (a later bac
   eval 'refused && [[ ! -e $sb/apps/demo/state/banned.cfg ]]'
 rm -rf "$sb"
 
+# --- state as a whole directory tree (issue #16: a controller's identity and network database) ---------
+new_sandbox
+mkdir -p "$sb/s3/test-bucket/test-srv/ctl/state/controller.d/network/abc"
+printf 'identity\n' >"$sb/s3/test-bucket/test-srv/ctl/state/identity.secret"
+printf '{"id":"m1"}\n' >"$sb/s3/test-bucket/test-srv/ctl/state/controller.d/network/abc/m1.json"
+run restore ctl
+check "restore of an empty state dir with no files listed brings back its subdirectories" \
+  eval 'succeeded && grep -qx identity "$sb/apps/ctl/state/identity.secret" \
+        && grep -qx "{\"id\":\"m1\"}" "$sb/apps/ctl/state/controller.d/network/abc/m1.json"'
+check "restored state keeps the state dir owner-only" \
+  eval '[[ $(stat -c %a "$sb/apps/ctl/state") == 700 ]]'
+rm -rf "$sb"
+
+new_sandbox
+mkdir -p "$sb/apps/ctl/state/controller.d/network" "$sb/s3/test-bucket/test-srv/ctl/state/controller.d/network"
+printf 'live\n' >"$sb/apps/ctl/state/controller.d/network/abc.json"
+printf 'old\n' >"$sb/s3/test-bucket/test-srv/ctl/state/controller.d/network/abc.json"
+printf 'old\n' >"$sb/s3/test-bucket/test-srv/ctl/state/identity.secret"
+run restore ctl
+check "restore never overwrites a state dir whose only files are in subdirectories" \
+  eval 'succeeded && grep -qx live "$sb/apps/ctl/state/controller.d/network/abc.json" \
+        && [[ ! -e $sb/apps/ctl/state/identity.secret && ! -e $sb/aws.log ]]'
+rm -rf "$sb"
+
+new_sandbox
+mkdir -p "$sb/apps/ctl/state/controller.d/network/abc"
+printf '{"id":"m2"}\n' >"$sb/apps/ctl/state/controller.d/network/abc/m2.json"
+run backup
+check "backup uploads nested directories" \
+  eval 'succeeded && backup_of ctl/state/controller.d/network/abc/m2.json | grep -qx "{\"id\":\"m2\"}"'
+rm -rf "$sb"
+
 # --- backup (shutdown unit and daily timer) --------------------------------------------
 new_sandbox
 mkdir -p "$sb/apps/demo/state" "$sb/apps/demo-test/state" "$sb/apps/nostate"

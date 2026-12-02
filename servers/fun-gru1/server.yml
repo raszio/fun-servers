@@ -24,3 +24,4 @@ backups: true                # doc only: App state goes to the private fun backu
 firewall:
   - {port: 22, proto: tcp, source: "OPERATOR_IPS"}
   - {port: 27015, proto: udp, source: any}   # HLDS game traffic
+  - {port: 9993, proto: udp, source: any}    # ZeroTier controller (App zerotier): players' clients reach it
