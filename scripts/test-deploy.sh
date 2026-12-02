@@ -94,17 +94,20 @@ fi
 cp -a "$src/." "$dst"
 SH
   # The Server's side of deploy: docker logs its calls (compose up fails while $STUB/up.fail exists),
-  # sudo runs the command unprivileged (install: just the dir), flock always gets the lock.
+  # sudo runs the command unprivileged (install: just the dir), flock always gets the lock. Both also
+  # log to remote.log, which keeps their order (restore before up).
   mkdir -p "$sb/remote-bin"
   cat >"$sb/remote-bin/docker" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB/docker.log"
+echo "docker $*" >>"$STUB/remote.log"
 [[ " $* " == *" up "* && -e $STUB/up.fail ]] && { echo "compose up failed" >&2; exit 1; }
 exit 0
 SH
   cat >"$sb/remote-bin/sudo" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB/sudo.log"
+echo "$*" >>"$STUB/remote.log"
 case $1 in
   install) mkdir -p "${@: -1}" ;;
   fun-app-state) ;;
@@ -286,7 +289,35 @@ rm -rf "$sb"
 new_sandbox
 run scripts/deploy.sh test-srv demo
 check "an App without state mounts restores nothing" \
-  eval 'succeeded && ! grep -q "banned.cfg" "$sb/ssh.log"'
+  eval 'succeeded && ! grep -q "banned.cfg" "$sb/ssh.log" && ! grep -qs "fun-app-state" "$sb/sudo.log"'
+rm -rf "$sb"
+
+# --- deploy: App state as a whole directory (issue #16) --------------------------------
+new_sandbox
+cat >"$sb/repo/servers/test-srv/apps/demo/compose.yml" <<'YML'
+services:
+  ctl:
+    volumes:
+      - ./state:/var/lib/ctl
+YML
+git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qam "demo state is a directory"
+run scripts/deploy.sh test-srv demo
+check "deploy has the Server restore an App's whole state dir mount, before compose up, with no files listed" \
+  eval 'succeeded && grep -qx "fun-app-state restore demo" "$sb/remote.log" \
+        && awk "/^fun-app-state restore/{r=NR} /compose .*up -d/{u=NR} END{exit !(r && u && r<u)}" "$sb/remote.log"'
+rm -rf "$sb"
+
+new_sandbox
+cat >"$sb/repo/servers/test-srv/apps/demo/compose.yml" <<'YML'
+services:
+  ctl:
+    volumes:
+      - "./state/:/var/lib/ctl:rw"
+YML
+git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qam "demo state is a directory"
+run scripts/deploy.sh test-srv demo
+check "a ./state/ mount (quoted, trailing slash, mode) is a whole-directory state mount too" \
+  eval 'succeeded && grep -qx "fun-app-state restore demo" "$sb/remote.log"'
 rm -rf "$sb"
 
 new_sandbox

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Managed by Ansible (roles/app_state). Edit there, not here.
 # fun-app-state backup
-#   -> Uploads every <apps dir>/<app>/state/ to s3://<bucket>/<server>/<app>/state/ (sync: only changed files;
-#      the bucket is versioned, nothing is ever deleted from it here). Run by the shutdown unit and the daily
+#   -> Uploads every <apps dir>/<app>/state/ to s3://<bucket>/<server>/<app>/state/, subdirectories included
+#      (sync: only changed files; the bucket is versioned, nothing is ever deleted from it here). Run by the shutdown unit and the daily
 #      timer (fun-app-state-backup.service). Exits non-zero if any App's upload failed, after trying them all.
 # fun-app-state restore <app dir name> [<file>...]
-#   -> If <apps dir>/<name>/state/ has no files (new or rebuilt Server), pulls the latest backup from
-#      s3://<bucket>/<server>/<name>/state/. Then creates every listed file that is still missing (empty),
+#   -> If <apps dir>/<name>/state/ has no files at any depth (new or rebuilt Server), pulls the latest backup,
+#      subdirectories included, from s3://<bucket>/<server>/<name>/state/. A file anywhere in it means live
+#      state: never overwritten. With no files listed (an App that mounts state/ whole) that is all. Then creates every listed file that is still missing (empty),
 #      so a compose bind mount of it doesn't turn into a directory. Called by deploy.sh before `up`.
 set -euo pipefail
 # shellcheck source=/dev/null
