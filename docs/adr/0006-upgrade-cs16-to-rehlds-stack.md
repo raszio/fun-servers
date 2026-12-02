@@ -83,3 +83,12 @@ Then delete `addons/dproto` and `dproto.cfg`. Move the configs we rely on into t
 - The image comment and `Dockerfile` stop describing the legacy stack. The base digest stays pinned only for the stock game files.
 - A new secret (`REUNION_SALT` or similar) joins `secrets.sops.env`.
 - Non-Steam players' IDs change once at the switch: announce it.
+
+## Operator decisions (2026-12-02)
+
+The server is mostly for friends, so keep it simple:
+
+- A one-time reset of non-Steam players' stats and SteamID bans at the switch is acceptable; a word to the friends is enough.
+- A pinned AMX Mod X 1.10 build is fine even though upstream still calls it a pre-release.
+- If PODBot misbehaves under ReGameDLL, switch to YaPB.
+- Which non-Steam clients (protocol 47/48, emulator) the friends use is not known yet. Find out before the trial, because Reunion dropped SmartSteamEmu3.
