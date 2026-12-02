@@ -44,11 +44,11 @@ fastdl_sandbox() {
 echo "$*" >>"$STUB/aws.log"
 arg() { local a; while [[ $# -gt 1 ]]; do [[ $1 == "$want" ]] && { echo "$2"; return; }; shift; done; }
 case " $* " in
-  *" list-certificates "*) echo "arn:aws:acm:us-east-1:000000000000:certificate/stub" ;;
+  *" list-certificates "*) echo "arn:aws:acm:us-east-1:ACCOUNT:certificate/stub" ;;
   *" describe-certificate "*)
     printf '{"Certificate":{"Status":"%s","DomainValidationOptions":[{"ResourceRecord":{"Name":"_v.dl.example.","Value":"_x.acm-validations.aws."}}]}}\n' \
       "$(cat "$STUB/cert.status")" ;;
-  *" describe-function "*" --stage LIVE "*) echo "arn:aws:cloudfront::000000000000:function/stub" ;;
+  *" describe-function "*" --stage LIVE "*) echo "arn:aws:cloudfront::ACCOUNT:function/stub" ;;
   *" describe-function "*|*" update-function "*|*" create-function "*) echo ETAG ;;
   *" list-tags-for-resource "*) echo '{"Tags":{"Items":[]}}' ;;
   *" list-cache-policies "*) echo policy-id ;;
@@ -69,7 +69,7 @@ case " $* " in
     cp "$f" "$STUB/dist.json" ;;
   *" list-conflicting-aliases "*) [[ -e $STUB/conflict ]] && echo 1 || echo 0 ;;
   *" get-distribution "*DomainName*) echo dstub.cloudfront.net ;;
-  *" get-distribution "*Distribution.ARN*) echo arn:aws:cloudfront::000000000000:distribution/EDIST ;;
+  *" get-distribution "*Distribution.ARN*) echo arn:aws:cloudfront::ACCOUNT:distribution/EDIST ;;
   *" get-distribution "*) echo Deployed ;;
 esac
 SH
@@ -97,8 +97,8 @@ check "first run, cert ISSUED, alias free: creates, then adds the alias" "0 [\"c
 t="Key=project,Value=fun-servers},{Key=server,Value=fun-gru1},{Key=app,Value=cs16}]"
 check "certificate, Function and distribution are tagged as fun resources of the Server and App" "cert function dist" \
   "$(grep -q "add-tags-to-certificate .*Key=project,Value=fun-servers Key=server,Value=fun-gru1 Key=app,Value=cs16" "$sb/aws.log" && echo cert) $(
-     grep -qF "tag-resource --resource arn:aws:cloudfront::000000000000:function/stub --tags Items=[{$t" "$sb/aws.log" && echo function) $(
-     grep -qF "tag-resource --resource arn:aws:cloudfront::000000000000:distribution/EDIST --tags Items=[{$t" "$sb/aws.log" && echo dist)"
+     grep -qF "tag-resource --resource arn:aws:cloudfront::ACCOUNT:function/stub --tags Items=[{$t" "$sb/aws.log" && echo function) $(
+     grep -qF "tag-resource --resource arn:aws:cloudfront::ACCOUNT:distribution/EDIST --tags Items=[{$t" "$sb/aws.log" && echo dist)"
 n=$(updates)
 fastdl
 check "a re-run changes nothing" "0 $n up to date" \
