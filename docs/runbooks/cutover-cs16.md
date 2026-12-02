@@ -73,6 +73,6 @@ Expected left: `udp 27015 1` and the SSH rule(s). Then update `firewall:` in `se
 
 ## 6. Cleanup (only after step 5 is verified)
 
-- Server: `sudo rm -rf /home/ec2-user/cs16`; `docker rmi cs16-legacy:cutover cs16-cstrike cstrike-custom cajuclc/cstrike-docker hello-world` (+ `docker rm clever_kalam`); `docker volume prune` for the legacy `steamcmd` volume.
-- The old map content in the business bucket.
+- **Done 2026-12-02.** Server: `sudo rm -rf /home/ec2-user/cs16`; `docker rmi cs16-legacy:cutover cs16-cstrike cstrike-custom cajuclc/cstrike-docker hello-world` (+ `docker rm clever_kalam`); `docker volume prune` for the legacy `steamcmd` volume.
+- The old map content in the business bucket (`davi.dev.br/game/cs16/` only; the Operator deletes it in the console, the CLI user has no delete). The old `cs16 fastdl mirror` CloudFront distribution: disabled and deleted 2026-12-02.
 - This repo: the legacy root files and their exceptions (done 2026-12-02).
