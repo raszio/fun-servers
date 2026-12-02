@@ -13,7 +13,7 @@ docs/adr/         decisions
 docs/runbooks/    step-by-step procedures
 ```
 
-Nothing is deployed from this repo yet. The current cs16 server still runs from the legacy root files (`deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`), which stay until cutover.
+Servers are provisioned from this repo with Ansible ([runbook](docs/runbooks/provision-server.md)); no App is deployed from it yet. The current cs16 server still runs from the legacy root files (`deploy.sh`, `setup.sh`, `docker-compose.yml`, `.env.example`, `server.cfg`), which stay until cutover.
 
 ## How it works
 
@@ -41,11 +41,11 @@ Nothing is deployed from this repo yet. The current cs16 server still runs from 
 
 ## Runbooks
 
-Added as each capability lands in `docs/runbooks/`.
+- [Provision a Server](docs/runbooks/provision-server.md)
 
 ## First-time setup
 
-Laptop tools: `git`, `sops`, `age`, `aws` CLI (+ `shellcheck`, `yamllint` for `make lint`).
+Laptop tools: `git`, `sops`, `age`, `aws` CLI, `ansible` (+ `shellcheck`, `yamllint`, `ansible-lint` for `make lint`).
 
 1. **age keys.** The same operator and recovery keys as client-servers. Their public keys are already in `.sops.yaml`; your private working key is at `~/.config/sops/age/keys.txt`.
 2. **AWS.** An AWS CLI profile for the account the fun Servers run in ([ADR 0002](docs/adr/0002-existing-aws-root-account.md)). Account and instance IDs stay in that profile, never in this repo.

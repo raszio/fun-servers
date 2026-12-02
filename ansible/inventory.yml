@@ -1,0 +1,8 @@
+# One entry per Server. Host name == Server name == servers/<name>/ == DNS label.
+# ansible_host is always the DNS name, never an IP: the IP changes on every start (docs/adr/0003).
+all:
+  children:
+    servers:
+      hosts:
+        fun-gru1:
+          ansible_host: fun-gru1.davi.dev.br

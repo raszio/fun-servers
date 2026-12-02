@@ -12,5 +12,6 @@ id_*
 
 # local tooling
 .venv/
+.ansible/
 *.retry
 .DS_Store

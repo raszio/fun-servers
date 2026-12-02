@@ -1,0 +1,56 @@
+# Docker comes from Amazon Linux's own repo. A hand-added docker-ce repo (CentOS 7 packages) is stale.
+- name: Remove stale docker-ce repo
+  ansible.builtin.file:
+    path: /etc/yum.repos.d/docker-ce.repo
+    state: absent
+
+- name: Install Docker Engine
+  ansible.builtin.dnf:
+    name: docker
+    state: present
+
+# Never restarted from here: containers running today have no live-restore to survive it.
+- name: Enable docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Operator runs docker without sudo
+  ansible.builtin.user:
+    name: "{{ operator_user }}"
+    groups: [docker]
+    append: true
+
+# Amazon Linux has no compose plugin RPM: install the release binary, pinned and checksummed.
+- name: Docker CLI plugin directory
+  ansible.builtin.file:
+    path: /usr/libexec/docker/cli-plugins
+    state: directory
+    mode: "0755"
+
+- name: Install compose plugin
+  ansible.builtin.get_url:
+    url: "https://github.com/docker/compose/releases/download/v{{ compose_version }}/docker-compose-linux-{{ ansible_architecture }}"
+    checksum: "sha256:https://github.com/docker/compose/releases/download/v{{ compose_version }}/docker-compose-linux-{{ ansible_architecture }}.sha256"
+    dest: /usr/libexec/docker/cli-plugins/docker-compose
+    mode: "0755"
+
+# --- Periodic prune of unused images (never touches images any container uses) ---
+- name: Image prune units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [fun-docker-image-prune.service, fun-docker-image-prune.timer]
+  notify: Reload systemd
+
+- name: Load new units before enabling them
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable image prune timer
+  ansible.builtin.systemd_service:
+    name: fun-docker-image-prune.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"   # fresh Server: user/package/unit not there yet in check mode

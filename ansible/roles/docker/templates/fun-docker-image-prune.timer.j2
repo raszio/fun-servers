@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/docker). Edit there, not here.
+[Unit]
+Description=Weekly prune of unused Docker images
+
+[Timer]
+OnCalendar=weekly
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

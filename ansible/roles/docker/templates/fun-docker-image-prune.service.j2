@@ -1,0 +1,9 @@
+# Managed by Ansible (roles/docker). Edit there, not here.
+[Unit]
+Description=Remove Docker images no container uses, older than {{ docker_image_prune_until }}
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker image prune --all --force --filter until={{ docker_image_prune_until }}

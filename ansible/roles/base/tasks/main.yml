@@ -1,0 +1,122 @@
+- name: Install base packages
+  ansible.builtin.dnf:
+    name: [dnf-automatic, rsync, jq, htop]
+    state: present
+
+# --- Operator ----------------------------------------------------------------
+- name: Create operator user (password locked, key-only login)
+  ansible.builtin.user:
+    name: "{{ operator_user }}"
+    shell: /bin/bash
+    groups: [wheel]
+    append: true
+    password_lock: true
+
+- name: Authorize operator SSH keys (exclusive)
+  ansible.posix.authorized_key:
+    user: "{{ operator_user }}"
+    key: "{{ operator_ssh_keys | join('\n') }}"
+    exclusive: true
+  ignore_errors: "{{ ansible_check_mode }}"   # fresh Server: user/package/unit not there yet in check mode
+
+- name: Passwordless sudo for operator (login is key-only)
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-operator
+    content: "{{ operator_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    mode: "0440"
+    validate: visudo -cf %s
+
+# --- Swap: safety net against OOM; swappiness keeps HLDS in RAM -------------
+- name: Check for swap
+  ansible.builtin.command: swapon --show --noheadings
+  register: base_swap_status
+  changed_when: false
+  check_mode: false
+
+- name: Create swap file
+  when: base_swap_status.stdout | length == 0
+  block:
+    - name: Allocate swap file
+      ansible.builtin.command: "fallocate -l {{ swap_size_mb }}M /swapfile"
+      args: {creates: /swapfile}
+    - name: Restrict swap file permissions
+      ansible.builtin.file: {path: /swapfile, mode: "0600"}
+      ignore_errors: "{{ ansible_check_mode }}"   # not allocated yet in check mode
+    - name: Format swap
+      ansible.builtin.command: mkswap /swapfile
+      changed_when: true
+    - name: Enable swap
+      ansible.builtin.command: swapon /swapfile
+      changed_when: true
+
+- name: Persist swap in fstab
+  ansible.posix.mount:
+    src: /swapfile
+    path: none
+    fstype: swap
+    opts: sw
+    state: present
+
+# --- Kernel settings: one drop-in, nothing appended to /etc/sysctl.conf ------
+- name: Kernel settings drop-in
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-fun-servers.conf
+  loop: "{{ {'vm.swappiness': swappiness} | combine(sysctl_network) | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+
+# The legacy setup.sh appended these to /etc/sysctl.conf (read after the drop-in, so it would win).
+- name: Remove legacy sysctl lines from /etc/sysctl.conf
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    regexp: '^\s*{{ item | regex_escape }}\s*='
+    state: absent
+  loop: "{{ ['vm.swappiness'] + (sysctl_network | list) }}"
+
+# --- Automatic security updates ------------------------------------------------
+- name: Automatic updates apply security fixes (dnf-automatic)
+  ansible.builtin.lineinfile:
+    path: /etc/dnf/automatic.conf
+    regexp: '^{{ item.k }}\s*='
+    line: "{{ item.k }} = {{ item.v }}"
+    insertafter: '^\[commands\]'
+  loop:
+    - {k: upgrade_type, v: security}
+    - {k: apply_updates, v: "yes"}
+  loop_control: {label: "{{ item.k }}"}
+  ignore_errors: "{{ ansible_check_mode }}"   # fresh Server: user/package/unit not there yet in check mode
+
+- name: Enable dnf-automatic timer
+  ansible.builtin.systemd_service:
+    name: dnf-automatic.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"   # fresh Server: user/package/unit not there yet in check mode
+
+# --- App log cleanup -----------------------------------------------------------
+- name: Apps directory
+  ansible.builtin.file:
+    path: "{{ apps_dir }}"
+    state: directory
+    owner: "{{ operator_user }}"
+    group: "{{ operator_user }}"
+    mode: "0755"
+
+- name: App log cleanup units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [fun-app-log-cleanup.service, fun-app-log-cleanup.timer]
+  notify: Reload systemd
+
+- name: Load new units before enabling them
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable App log cleanup timer
+  ansible.builtin.systemd_service:
+    name: fun-app-log-cleanup.timer
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"   # fresh Server: user/package/unit not there yet in check mode

@@ -1,0 +1,132 @@
+# On-box checks for what site.yml promises. Runs as the Operator user, so connecting at all proves
+# raszio's key-only login works. Changes nothing except a throwaway App log dir it creates and removes.
+#   make verify HOST=fun-gru1
+- name: Verify provisioned Servers
+  hosts: servers
+  gather_facts: false
+  vars:
+    verify_app_dir: "{{ apps_dir }}/_verify"
+  tasks:
+    - name: Operator is in the docker and wheel groups
+      ansible.builtin.command: id -nG
+      register: verify_groups
+      changed_when: false
+
+    - name: Assert operator groups
+      ansible.builtin.assert:
+        that:
+          - "'docker' in verify_groups.stdout.split()"
+          - "'wheel' in verify_groups.stdout.split()"
+
+    - name: Operator runs docker without sudo
+      ansible.builtin.command: docker ps --format '{{ "{{" }}.Names{{ "}}" }}'
+      changed_when: false
+
+    - name: Compose plugin talks to the engine
+      ansible.builtin.command: docker compose ls
+      changed_when: false
+
+    - name: Operator has passwordless sudo
+      ansible.builtin.command: sudo -n true
+      changed_when: false
+
+    - name: Operator account has no usable password and sshd is key-only
+      become: true
+      ansible.builtin.shell: |
+        set -o pipefail
+        passwd -S {{ operator_user }} | awk '{print $2}'
+        sshd -T | awk '$1 == "passwordauthentication" {print $2}'
+      register: verify_auth
+      changed_when: false
+
+    - name: Assert key-only access
+      ansible.builtin.assert:
+        that:
+          - verify_auth.stdout_lines[0] in ['LK', 'L']   # locked: no password login possible
+          - verify_auth.stdout_lines[1] == 'no'
+
+    - name: Read swap size and kernel settings
+      ansible.builtin.shell: |
+        set -o pipefail
+        awk '/^SwapTotal:/ {print $2}' /proc/meminfo
+        sysctl -n vm.swappiness
+        {% for k in sysctl_network %}
+        sysctl -n {{ k }}
+        {% endfor %}
+      register: verify_kernel
+      changed_when: false
+
+    - name: Assert swap is 1 GB with swappiness 10 and the network tweaks are live
+      ansible.builtin.assert:
+        that:
+          - (verify_kernel.stdout_lines[0] | int) >= (swap_size_mb * 1024 - 4096)
+          - (verify_kernel.stdout_lines[0] | int) <= (swap_size_mb * 1024)
+          - verify_kernel.stdout_lines[1] == (swappiness | string)
+          - verify_kernel.stdout_lines[2:] == (sysctl_network.values() | map('string') | list)
+
+    - name: Swap and kernel settings survive a reboot (fstab entry, sysctl drop-in, nothing left in sysctl.conf)
+      ansible.builtin.shell: |
+        set -o pipefail
+        awk '$1 == "/swapfile" && $3 == "swap"' /etc/fstab | wc -l
+        cat /etc/sysctl.d/90-fun-servers.conf
+        grep -cE '^(net\.core|net\.ipv4\.tcp_congestion|vm\.swappiness)' /etc/sysctl.conf || true
+      register: verify_persist
+      changed_when: false
+
+    - name: Assert persistence
+      ansible.builtin.assert:
+        that:
+          - verify_persist.stdout_lines[0] == '1'
+          - verify_persist.stdout_lines[-1] == '0'
+          - "'vm.swappiness=10' in verify_persist.stdout_lines"
+          - "'net.ipv4.tcp_congestion_control=bbr' in verify_persist.stdout_lines"
+
+    - name: Read scheduled jobs
+      ansible.builtin.shell: |
+        set -o pipefail
+        for t in dnf-automatic.timer fun-docker-image-prune.timer fun-app-log-cleanup.timer; do
+          echo "$t $(systemctl is-enabled "$t") $(systemctl is-active "$t")"
+        done
+        awk -F' *= *' '$1 == "upgrade_type" || $1 == "apply_updates" {print $1 "=" $2}' /etc/dnf/automatic.conf
+      register: verify_timers
+      changed_when: false
+
+    - name: Assert dnf-automatic, image prune and log cleanup are scheduled
+      ansible.builtin.assert:
+        that:
+          - "'dnf-automatic.timer enabled active' in verify_timers.stdout_lines"
+          - "'fun-docker-image-prune.timer enabled active' in verify_timers.stdout_lines"
+          - "'fun-app-log-cleanup.timer enabled active' in verify_timers.stdout_lines"
+          - "'upgrade_type=security' in verify_timers.stdout_lines"
+          - "'apply_updates=yes' in verify_timers.stdout_lines"
+
+    - name: Log cleanup removes only App log files older than the limit
+      become: true
+      block:
+        - name: Create an old and a fresh log file in a throwaway App
+          ansible.builtin.shell: |
+            mkdir -p {{ verify_app_dir }}/logs/nested {{ verify_app_dir }}/data
+            cd {{ verify_app_dir }}
+            touch -d '{{ app_log_max_age_days + 1 }} days ago' logs/old.log logs/nested/old.log data/old.dat
+            touch {{ verify_app_dir }}/logs/fresh.log
+          changed_when: true
+
+        - name: Run the log cleanup now
+          ansible.builtin.systemd_service:
+            name: fun-app-log-cleanup.service
+            state: started
+
+        - name: List what is left
+          ansible.builtin.command: find {{ verify_app_dir }} -type f
+          register: verify_left
+          changed_when: false
+
+        - name: Assert old logs are gone, fresh logs and non-log files stay
+          ansible.builtin.assert:
+            that:
+              - (verify_left.stdout_lines | sort) == ([verify_app_dir ~ '/data/old.dat', verify_app_dir ~ '/logs/fresh.log'] | sort)
+      always:
+        - name: Remove the throwaway App
+          ansible.builtin.file:
+            path: "{{ verify_app_dir }}"
+            state: absent

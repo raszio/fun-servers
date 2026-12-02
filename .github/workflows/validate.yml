@@ -27,3 +27,7 @@ jobs:
 
       - name: shellcheck
         run: shellcheck -x -P scripts scripts/*.sh
+
+      - name: ansible-lint
+        working-directory: ansible
+        run: pipx run ansible-lint --project-dir . playbooks/site.yml playbooks/verify.yml

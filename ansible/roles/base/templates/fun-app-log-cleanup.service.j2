@@ -1,0 +1,7 @@
+# Managed by Ansible (roles/base). Edit there, not here.
+[Unit]
+Description=Remove App log files older than {{ app_log_max_age_days }} days
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find {{ apps_dir }} -mindepth 2 -path '*/logs/*' -type f -mtime +{{ app_log_max_age_days }} -delete
