@@ -19,4 +19,3 @@ backups: true               # App state goes to the private fun backups bucket (
 firewall:
   - {port: 22, proto: tcp, source: "OPERATOR_IPS"}
   - {port: 27015, proto: udp, source: any}   # HLDS game traffic
-  - {port: 27015, proto: tcp, source: any}   # legacy container only (HLDS doesn't use TCP); drop at cutover (#7)
