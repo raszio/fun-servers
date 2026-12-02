@@ -6,6 +6,10 @@
 #   same port inside, so the server advertises the port players actually use. UDP only: RCON is UDP too.
 # - Secrets: rendered/ (server.cfg, users.ini) is written by deploy.sh from secrets.sops.env,
 #   dir 0700 / files 0600, owned by uid 1000 (the image's steam user).
+# - state/: bans (banned.cfg, listip.cfg: written by `writeid`/`writeip`) and AMX stats/vault. Lives only on the
+#   Server and in the private backups bucket (never git: bans hold player IPs). deploy.sh never syncs over it;
+#   it restores state/ from the bucket when empty. Backed up at shutdown and daily (Ansible role app_state).
+#   Single-file mounts: the image keeps other files (GeoIP.dat, lang/) in the same directories.
 # - logs/: HLDS logs (server.cfg turns logging on); files older than 14 days are removed daily (Ansible).
 services:
   hlds:
@@ -20,6 +24,10 @@ services:
       - ./rendered/server.cfg:/home/steam/cstrike/cstrike/server.cfg:ro
       - ./rendered/users.ini:/home/steam/cstrike/cstrike/addons/amxmodx/configs/users.ini:ro
       - ./logs:/home/steam/cstrike/cstrike/logs
+      - ./state/banned.cfg:/home/steam/cstrike/cstrike/banned.cfg
+      - ./state/listip.cfg:/home/steam/cstrike/cstrike/listip.cfg
+      - ./state/csstats.dat:/home/steam/cstrike/cstrike/addons/amxmodx/data/csstats.dat
+      - ./state/vault.ini:/home/steam/cstrike/cstrike/addons/amxmodx/data/vault.ini
     deploy:
       resources:
         limits:

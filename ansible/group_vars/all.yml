@@ -12,6 +12,8 @@ ssh_locked_users: [ec2-user, root]
 # --- Apps --------------------------------------------------------------------
 apps_dir: /opt/fun-servers/apps    # one folder per App, synced from servers/<server>/apps/<app>/
 app_log_max_age_days: 14           # files under any logs/ directory of an App older than this are removed daily
+backups_bucket: fun-backups-sa-east-1   # private, versioned App state backups (docs/adr/0004): <bucket>/<server>/<app>/state/
+app_state_owner: "1000:1000"            # the image's steam user owns App state/ files
 
 # --- Base --------------------------------------------------------------------
 swap_size_mb: 1024

@@ -9,4 +9,5 @@
   roles:
     - base
     - docker
+    - app_state
     - ssh_lockdown   # last: removes ec2-user/root SSH keys once connected as the Operator
