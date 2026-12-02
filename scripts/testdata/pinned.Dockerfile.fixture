@@ -1,0 +1,1 @@
+FROM cajuclc/cstrike-docker:latest@sha256:fa84f3a3ae26b58d6c31e5a902eb717f6e24b70c87be379a2ece597458eb1bd8

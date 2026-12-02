@@ -35,5 +35,11 @@ while IFS= read -r hit; do
 done < <(git grep -n -I -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}' -- 'servers/' 'templates/' 'ansible/' \
   | grep -v -E '(^|[^0-9.])(0\.0\.0\.0|127\.0\.0\.1)([^0-9.]|$)')
 
+# 5. App images pinned by digest: a Server rebuild must run exactly what was tested (issue #3)
+while IFS= read -r hit; do
+  err "${hit%%:*}: image not pinned by digest ($(sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//' <<<"$hit")); use name@sha256:..."
+done < <(git grep -n -I -E '^[[:space:]]*(FROM|image:)[[:space:]]' -- 'servers/**/Dockerfile' 'servers/**/*compose*.yml' \
+  | grep -v -E '@sha256:[0-9a-f]{64}')
+
 ((fail)) && exit 1
 echo "✓ repo checks passed"
