@@ -72,14 +72,14 @@ dist=$(cf list-distributions --query "DistributionList.Items[?Comment=='$comment
 [[ $dist == None ]] && dist=
 
 # alias: only with an ISSUED certificate, and only if no other distribution holds it (or --move-alias)
-alias=0 conflict=0
+alias=0 conflict=0 check_conflict=0
 if [[ $cert_status == ISSUED ]]; then
   alias=1
   if [[ -n $dist ]] && ! cf get-distribution-config --id "$dist" --query "DistributionConfig.Aliases.Items" \
        --output text | grep -qxF "$host"; then
-    n=$(cf list-conflicting-aliases --distribution-id "$dist" --alias "$host" \
-      --query "length(ConflictingAliasesList.Items || \`[]\`)" --output text)
-    ((n == 0)) || { alias=0 conflict=1; }
+    # CloudFront only answers list-conflicting-aliases once the distribution has a certificate
+    # covering the name, so attach it (without the alias) before asking.
+    alias=0 check_conflict=1
   fi
 fi
 
@@ -91,7 +91,10 @@ want() {  # want <alias 0|1> -> the settings this script owns, as DistributionCo
     DefaultRootObject: "",
     Aliases: (if $alias == 1 then {Quantity: 1, Items: [$host]} else {Quantity: 0} end),
     ViewerCertificate: (if $acm == 1
-      then {ACMCertificateArn: $cert, SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021"}
+      # Certificate/CertificateSource/CloudFrontDefaultCertificate are what CloudFront echoes back;
+      # listing them keeps re-runs a no-op.
+      then {ACMCertificateArn: $cert, SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021",
+            Certificate: $cert, CertificateSource: "acm", CloudFrontDefaultCertificate: false}
       else {CloudFrontDefaultCertificate: true} end),
     Origins: {Quantity: 1, Items: [{Id: "assets", DomainName: $origin, OriginPath: $prefix,
       S3OriginConfig: {OriginAccessIdentity: ""}}]},
@@ -116,7 +119,8 @@ apply() {  # apply <alias 0|1> -> create the distribution or update it to want()
   want "$1" >"$tmp/want.json"
   # Merge onto the current config, so fields this script doesn't own keep their values.
   jq --slurpfile w "$tmp/want.json" '.DistributionConfig as $c | $w[0] as $w
-    | ($c * ($w | del(.Origins))) | .Origins.Items[0] = ((.Origins.Items[0] // {}) * $w.Origins.Items[0])' \
+    | ($c * ($w | del(.Origins))) | .Origins.Items[0] = ((.Origins.Items[0] // {}) * $w.Origins.Items[0])
+    | .ViewerCertificate = $w.ViewerCertificate | .Aliases = $w.Aliases' \
     "$tmp/current.json" >"$tmp/config.json"
   if jq -e --slurpfile n "$tmp/config.json" '.DistributionConfig == $n[0]' "$tmp/current.json" >/dev/null; then
     log "distribution $dist already up to date"
@@ -128,6 +132,12 @@ apply() {  # apply <alias 0|1> -> create the distribution or update it to want()
 }
 
 apply "$alias"
+if ((check_conflict)); then
+  cf wait distribution-deployed --id "$dist"
+  n=$(cf list-conflicting-aliases --distribution-id "$dist" --alias "$host" \
+    --query "length(ConflictingAliasesList.Items || \`[]\`)" --output text)
+  if ((n == 0)); then alias=1; apply 1; else conflict=1; fi
+fi
 if ((conflict && move_alias)); then
   log "moving alias $host to distribution $dist (CloudFront checks the TXT record _$host)"
   cf associate-alias --target-distribution-id "$dist" --alias "$host"
