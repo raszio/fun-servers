@@ -8,6 +8,7 @@
 #   No DenyInsecureTransport statement on purpose: HL clients only speak HTTP.
 # - Versioned, noncurrent versions expire after 30 days: a bad `aws s3 sync --delete` is recoverable.
 # - SSE-S3 (AES256) at rest; incomplete multipart uploads are aborted after 7 days.
+# - Tagged project=fun-servers, server=<server> (docs/adr/0002).
 source "$(dirname "$0")/lib.sh"
 need aws
 
@@ -17,18 +18,7 @@ bucket=$(server_cfg "$server" assets_bucket)
 region=$(server_cfg "$server" region)
 s3api() { aws s3api --region "$region" "$@"; }
 
-if err=$(s3api head-bucket --bucket "$bucket" 2>&1); then
-  log "bucket $bucket exists: re-applying settings"
-elif grep -qiE 'not ?found|404' <<<"$err"; then
-  log "creating bucket $bucket in $region"
-  if [[ $region == us-east-1 ]]; then
-    s3api create-bucket --bucket "$bucket" >/dev/null
-  else
-    s3api create-bucket --bucket "$bucket" --region "$region" --create-bucket-configuration "LocationConstraint=$region" >/dev/null
-  fi
-else
-  die "can't check bucket $bucket (taken by another account, or no credentials?): $err"
-fi
+ensure_bucket "$bucket" "$region"
 
 s3api put-bucket-ownership-controls --bucket "$bucket" \
   --ownership-controls 'Rules=[{ObjectOwnership=BucketOwnerEnforced}]'
@@ -39,6 +29,7 @@ s3api put-bucket-lifecycle-configuration --bucket "$bucket" --lifecycle-configur
 s3api put-public-access-block --bucket "$bucket" \
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=false,RestrictPublicBuckets=false
 s3api put-bucket-policy --bucket "$bucket" --policy "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"PublicReadObjects\",\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::$bucket/*\"}]}"
+s3api put-bucket-tagging --bucket "$bucket" --tagging "$(s3_tags "project=$TAG_PROJECT" "server=$server")"
 
 log "bucket $bucket ready: https://$bucket.s3.$region.amazonaws.com/<key> (and http://)"
 cat <<MSG

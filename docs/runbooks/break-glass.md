@@ -24,7 +24,7 @@ Requirements: port 22 open to wherever you connect from. The console's browser c
 
 ## 2. SSM Session Manager
 
-The Server's instance role (`<server>-server`, from `scripts/aws-server-role-setup.sh <server>`) carries `AmazonSSMManagedInstanceCore`, so the running `amazon-ssm-agent` registers with Systems Manager. No open port and no key needed; your laptop needs the AWS CLI's Session Manager plugin.
+The Server's instance role (`<server>-server`, from `scripts/aws-server-role-setup.sh <server>`) carries `AmazonSSMManagedInstanceCore`, so the running `amazon-ssm-agent` registers with Systems Manager. The agent runs on the host, so the IMDS hop limit of 1 (which keeps containers away from the role, [Deploy an App](deploy-app.md)) doesn't affect it. No open port and no key needed; your laptop needs the AWS CLI's Session Manager plugin.
 
 1. Check the Server is registered (PingStatus `Online`):
    ```sh

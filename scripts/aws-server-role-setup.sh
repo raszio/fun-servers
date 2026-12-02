@@ -7,6 +7,8 @@
 # - Managed policy AmazonSSMManagedInstanceCore: SSM Session Manager break-glass (docs/runbooks/break-glass.md).
 # - The instance is found by its Name tag (aws_name_tag in servers/<server>/server.yml), never by ID.
 #   Attaching or replacing the profile needs no reboot; it works on a stopped instance too.
+# - Role and profile are tagged project=fun-servers, server=<server> (docs/adr/0002).
+# - Instance metadata: IMDSv2 only, hop limit 1, so containers can't use the instance role (only the host).
 source "$(dirname "$0")/lib.sh"
 need aws
 
@@ -15,7 +17,7 @@ server=$1
 region=$(server_cfg "$server" region)
 bucket=$(backups_bucket)
 role=$server-server
-[[ -n $bucket ]] || die "no backups_bucket in ansible/group_vars/all.yml"
+tags=("Key=project,Value=$TAG_PROJECT" "Key=server,Value=$server")
 
 trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
 policy="{
@@ -34,6 +36,7 @@ else
     --description "fun-servers: $server instance role (own backups prefix + SSM)" >/dev/null
   log "created role $role"
 fi
+aws iam tag-role --role-name "$role" --tags "${tags[@]}"
 aws iam put-role-policy --role-name "$role" --policy-name app-state-backups --policy-document "$policy"
 aws iam attach-role-policy --role-name "$role" --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 
@@ -41,6 +44,7 @@ if ! aws iam get-instance-profile --instance-profile-name "$role" >/dev/null 2>&
   aws iam create-instance-profile --instance-profile-name "$role" >/dev/null
   log "created instance profile $role"
 fi
+aws iam tag-instance-profile --instance-profile-name "$role" --tags "${tags[@]}"
 roles=$(aws iam get-instance-profile --instance-profile-name "$role" --query 'InstanceProfile.Roles[].RoleName' --output text)
 if ! grep -qw -- "$role" <<<"$roles"; then
   aws iam add-role-to-instance-profile --instance-profile-name "$role" --role-name "$role"
@@ -72,6 +76,18 @@ else
     sleep 6
   done
   log "attached instance profile $role to $server ($id)"
+fi
+
+# IMDS: v2 only (HttpTokens required) and hop limit 1, so containers can't reach the instance role's
+# credentials (their requests take a second hop through the Docker bridge); the host's fun-app-state can.
+read -r tokens hops <<<"$(aws ec2 describe-instances --region "$region" --instance-ids "$id" \
+  --query 'Reservations[0].Instances[0].MetadataOptions.[HttpTokens,HttpPutResponseHopLimit]' --output text)"
+if [[ $tokens == required && $hops == 1 ]]; then
+  log "$server ($id) IMDS already v2-only, hop limit 1"
+else
+  aws ec2 modify-instance-metadata-options --region "$region" --instance-id "$id" \
+    --http-tokens required --http-put-response-hop-limit 1 --http-endpoint enabled >/dev/null
+  log "$server ($id) IMDS set to v2-only, hop limit 1 (was $tokens, $hops)"
 fi
 
 cat <<MSG

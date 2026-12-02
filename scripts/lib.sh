@@ -4,6 +4,11 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 N8N_HINT="Start it (or refresh its DNS) with the Operator's n8n start form, then retry."
+# Every AWS resource the scripts create is tagged project=fun-servers (+ server=<server> when it belongs to one
+# Server), so fun costs can be told apart in the shared account (docs/adr/0002).
+# shellcheck disable=SC2034  # used by the scripts/aws-*-setup.sh that source this
+TAG_PROJECT=fun-servers
+GROUP_VARS=ansible/group_vars/all.yml
 
 log()  { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 warn() { printf '!! %s\n' "$*" >&2; }
@@ -54,11 +59,34 @@ download_url() {
   printf '%s %s\n' "$host" "$path"
 }
 
-# apps_dir -> where Apps live on every Server (single source: ansible/group_vars/all.yml)
-apps_dir() { sed -n -E 's/^apps_dir:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
+# Single source for these: ansible/group_vars/all.yml. Each dies if its key is missing.
+apps_dir()       { yml_get "$GROUP_VARS" apps_dir; }        # where Apps live on every Server
+backups_bucket() { yml_get "$GROUP_VARS" backups_bucket; }  # the private, versioned App state bucket
+backups_region() { yml_get "$GROUP_VARS" backups_region; }
+operator_user()  { yml_get "$GROUP_VARS" operator_user; }   # the SSH user on every Server
 
-# backups_bucket -> the private, versioned App state bucket (single source: ansible/group_vars/all.yml)
-backups_bucket() { sed -n -E 's/^backups_bucket:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
+# ensure_bucket <bucket> <region> -> creates the S3 bucket if it doesn't exist yet. Dies if the name is
+#   taken by another account (403) or AWS can't be asked. The caller then (re)applies its settings.
+ensure_bucket() {
+  local bucket=$1 region=$2 err cfg=()
+  if err=$(aws s3api --region "$region" head-bucket --bucket "$bucket" 2>&1); then
+    log "bucket $bucket exists: re-applying settings"
+  elif grep -qiE 'not ?found|404' <<<"$err"; then
+    log "creating bucket $bucket in $region"
+    [[ $region == us-east-1 ]] || cfg=(--create-bucket-configuration "LocationConstraint=$region")
+    aws s3api --region "$region" create-bucket --bucket "$bucket" "${cfg[@]}" >/dev/null
+    aws s3api --region "$region" wait bucket-exists --bucket "$bucket"
+  else
+    die "can't use bucket $bucket (taken by another account, or no credentials?): $err"
+  fi
+}
+
+# s3_tags <key=value>... -> TagSet for `s3api put-bucket-tagging --tagging`
+s3_tags() {
+  local kv out=()
+  for kv in "$@"; do out+=("{Key=${kv%%=*},Value=${kv#*=}}"); done
+  (IFS=,; printf 'TagSet=[%s]\n' "${out[*]}")
+}
 
 # instance <server> -> "<id> <state> <public ip|None>" of the EC2 instance tagged Name=<aws_name_tag>.
 # Never hard-code instance IDs: this repo is public.
@@ -99,9 +127,6 @@ preflight() {
     || die "DNS is stale: $host resolves to '$(resolve "$host" | paste -sd, -)', but $server is at $ip. $N8N_HINT"
   log "preflight ok: $server ($id) running at $ip, $host points at it"
 }
-
-# operator_user -> the SSH user on every Server (single source: ansible/group_vars/all.yml)
-operator_user() { sed -n -E 's/^operator_user:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
 
 # render_templates <decrypted dotenv> <src dir> <out dir>
 #   Every <src>/**/X.template becomes <out>/X with ${KEY} replaced by KEY's value from the dotenv file.

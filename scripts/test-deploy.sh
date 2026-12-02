@@ -372,6 +372,8 @@ check "the bucket policy lets anyone read objects, nothing else" \
 check "ACLs stay off: public access only through the bucket policy" \
   eval 'grep -q "put-public-access-block.*BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=false,RestrictPublicBuckets=false" "$sb/aws.log" \
         && grep -q "put-bucket-ownership-controls.*BucketOwnerEnforced" "$sb/aws.log"'
+check "the bucket is tagged as a fun resource of its Server" \
+  eval 'grep -q "put-bucket-tagging --bucket test-assets --tagging TagSet=\[{Key=project,Value=fun-servers},{Key=server,Value=test-srv}\]" "$sb/aws.log"'
 rm -rf "$sb"
 
 new_sandbox
