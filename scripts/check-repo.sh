@@ -29,10 +29,12 @@ while IFS= read -r hit; do
 done < <(git grep -n -I -E 'arn:aws[a-z-]*:[^:]*:[^:]*:[0-9]{12}|(^|[^A-Za-z0-9-])i-[0-9a-f]{8}([0-9a-f]{9})?([^0-9a-f]|$)|account[_-]?id:?[[:space:]]*"?[0-9]{12}' -- . ':!scripts/testdata/')
 
 # 4. No IP addresses in Server declarations or Ansible (no fixed IP; SSH allowlist lives in AWS only)
+#    A Dockerfile `ARG <NAME>_VERSION=a.b.c.d` is a release version (ReHLDS, Reunion...), not an IP.
 while IFS= read -r hit; do
   err "${hit%%:*}: IP address in a public repo ($(sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//' <<<"$hit"))"
 done < <(git grep -n -I -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}' -- 'servers/' 'templates/' 'ansible/' \
-  | grep -v -E '(^|[^0-9.])(0\.0\.0\.0|127\.0\.0\.1)([^0-9.]|$)')
+  | grep -v -E '(^|[^0-9.])(0\.0\.0\.0|127\.0\.0\.1)([^0-9.]|$)' \
+  | grep -v -E '^[^:]*Dockerfile:[0-9]+:[[:space:]]*ARG[[:space:]]+[A-Z0-9_]+_VERSION=[0-9.]+[[:space:]]*$')
 
 # 5. App images pinned by digest: a Server rebuild must run exactly what was tested (issue #3).
 #    FROM scratch (empty, nothing to pin) is fine, e.g. the last stage of a multi-stage build.

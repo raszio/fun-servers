@@ -35,6 +35,8 @@ run_case "plaintext *.sops.env is rejected"       fail servers/fun-gru1/apps/x/s
 run_case "plaintext .env is rejected"              fail servers/fun-gru1/apps/x/secrets.env      "$td/plaintext.sops.env.fixture"
 run_case ".env.example at root is rejected"        fail .env.example                             "$td/plaintext.sops.env.fixture"
 run_case "IP address in servers/ is rejected"      fail servers/fun-gru1/notes.yml               "$td/ip.yml.fixture"
+run_case "4-part version in an ARG *_VERSION passes" pass servers/fun-gru1/apps/x/Dockerfile      "$td/versioned.Dockerfile.fixture"
+run_case "IP address in another Dockerfile ARG is rejected" fail servers/fun-gru1/apps/x/Dockerfile "$td/ip-arg.Dockerfile.fixture"
 run_case "AWS instance ID in servers/ is rejected" fail servers/fun-gru1/notes.yml               "$td/instance-id.yml.fixture"
 run_case "AWS account ID in servers/ is rejected"  fail servers/fun-gru1/notes.yml               "$td/account-id.yml.fixture"
 run_case "Dockerfile FROM pinned by digest passes" pass servers/fun-gru1/apps/x/Dockerfile        "$td/pinned.Dockerfile.fixture"
