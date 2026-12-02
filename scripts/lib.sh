@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# scripts/lib.sh -> shared helpers for Operator scripts. Source it: source "$(dirname "$0")/lib.sh"
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+N8N_HINT="Start it (or refresh its DNS) with the Operator's n8n start form, then retry."
+
+log()  { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+warn() { printf '!! %s\n' "$*" >&2; }
+die()  { printf '✗ %s\n' "$*" >&2; exit 1; }
+need() { local c; for c in "$@"; do command -v "$c" >/dev/null || die "missing tool: $c"; done; }
+
+# server_cfg <server> <key> -> top-level scalar from servers/<server>/server.yml
+server_cfg() {
+  local f=servers/$1/server.yml v
+  [[ -f $f ]] || die "no such Server: $f"
+  v=$(sed -n -E "s/^$2:[[:space:]]*\"?([^\"#[:space:]]+)\"?.*/\1/p" "$f" | head -n1)
+  [[ -n $v ]] || die "$f has no '$2:'"
+  printf '%s\n' "$v"
+}
+
+# apps_dir -> where Apps live on every Server (single source: ansible/group_vars/all.yml)
+apps_dir() { sed -n -E 's/^apps_dir:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
+
+# instance <server> -> "<id> <state> <public ip|None>" of the EC2 instance tagged Name=<aws_name_tag>.
+# Never hard-code instance IDs: this repo is public.
+instance() {
+  local tag region out n
+  tag=$(server_cfg "$1" aws_name_tag)
+  region=$(server_cfg "$1" region)
+  out=$(aws ec2 describe-instances --region "$region" \
+    --filters "Name=tag:Name,Values=$tag" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+    --query 'Reservations[].Instances[].[InstanceId,State.Name,PublicIpAddress]' --output text) \
+    || die "AWS lookup failed (credentials? try: aws sts get-caller-identity)"
+  n=$(grep -c . <<<"$out" || true)
+  ((n == 1)) || die "expected 1 EC2 instance tagged Name=$tag in $region, found $n"
+  awk '{print $1, $2, $3}' <<<"$out"
+}
+
+# resolve <name> -> its IPv4 addresses (CNAMEs followed), one per line
+resolve() { dig +short "$1" A | grep -E '^[0-9]+(\.[0-9]+){3}$' || true; }
+
+# preflight <server> <ssh host> -> dies unless the instance is running and <ssh host> resolves to it.
+# SKIP_AWS_CHECK=1 skips both (testing only, e.g. while the laptop has no AWS credentials).
+preflight() {
+  local server=$1 host=$2 id state ip
+  if [[ ${SKIP_AWS_CHECK:-0} == 1 ]]; then
+    warn "################################################################"
+    warn "SKIP_AWS_CHECK=1: NOT checking that $server is running or that"
+    warn "$host points at it. Testing only. You may be deploying to the"
+    warn "wrong host. Unset it for real deploys."
+    warn "################################################################"
+    return 0
+  fi
+  local info
+  info=$(instance "$server")
+  read -r id state ip <<<"$info"
+  [[ $state == running ]] || die "$server ($id) is $state, not running. $N8N_HINT"
+  [[ $ip != None && -n $ip ]] || die "$server ($id) is running but has no public IP yet. $N8N_HINT"
+  resolve "$host" | grep -qxF "$ip" \
+    || die "DNS is stale: $host resolves to '$(resolve "$host" | paste -sd, -)', but $server is at $ip. $N8N_HINT"
+  log "preflight ok: $server ($id) running at $ip, $host points at it"
+}
+
+# operator_user -> the SSH user on every Server (single source: ansible/group_vars/all.yml)
+operator_user() { sed -n -E 's/^operator_user:[[:space:]]*([^[:space:]#]+).*/\1/p' ansible/group_vars/all.yml; }
+
+# render_templates <decrypted dotenv> <src dir> <out dir>
+#   Every <src>/**/X.template becomes <out>/X with ${KEY} replaced by KEY's value from the dotenv file.
+#   - a KEY missing from the secrets file is an error;
+#   - a value of REPLACE_ME (not set yet by the Operator) drops the whole line, with a warning;
+#   - values must be [A-Za-z0-9_.:@+/=-] only, so they can't break out of a quoted cfg/ini value.
+render_templates() {
+  python3 -I - "$@" <<'PY'
+import pathlib, re, sys
+env_file, src, out = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+env = {}
+for line in open(env_file):
+    line = line.rstrip("\n")
+    if line and not line.startswith("#") and "=" in line:
+        k, v = line.split("=", 1)
+        env[k] = v
+errors = [f"secret {k} has characters outside [A-Za-z0-9_.:@+/=-]" for k, v in env.items()
+          if not re.fullmatch(r"[A-Za-z0-9_.:@+/=-]+", v)]
+ph = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+for tpl in sorted(src.rglob("*.template")):
+    rel = tpl.relative_to(src)
+    lines = []
+    for n, line in enumerate(tpl.read_text().splitlines(keepends=True), 1):
+        keys = ph.findall(line)
+        errors += [f"{rel}:{n} uses ${{{k}}} but the secrets file has no {k}" for k in keys if k not in env]
+        unset = [k for k in keys if env.get(k) == "REPLACE_ME"]
+        if unset:
+            print(f"!! {', '.join(unset)} is REPLACE_ME: dropped line {n} of {rel} (set it with sops)", file=sys.stderr)
+            continue
+        lines.append(ph.sub(lambda m: env.get(m.group(1), ""), line))
+    dest = out / str(rel)[: -len(".template")]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text("".join(lines))
+if errors:
+    sys.exit("✗ " + "\n✗ ".join(errors))
+PY
+}

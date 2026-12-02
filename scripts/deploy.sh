@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# scripts/deploy.sh [--name <project>] [--port <udp port>] [--host <ssh name>] <server> <app>
+#   -> brings servers/<server>/apps/<app>/ up on the Server, exactly as committed (HEAD), via SSH (docs/adr/0001).
+# - Refuses unless the Server's EC2 instance (Name tag = aws_name_tag in server.yml) is running and the
+#   name we SSH to resolves to its current public IP (docs/adr/0003). SKIP_AWS_CHECK=1 skips this: testing only.
+# - Decrypts secrets.sops.env on this laptop into a 0700 temp dir (removed on exit), renders every
+#   *.template, and ships the results to <app dir>/rendered/ on the Server (dir 0700, files 0600,
+#   owned by uid 1000 = the container user). Plaintext never touches the repo tree.
+# - --name: compose project and folder on the Server (default: <app>), for a side-by-side test deploy.
+#   --port: written as GAME_PORT to <app dir>/.env for compose. --host: SSH/DNS name override while
+#   the Server's own DNS name doesn't point at it yet (docs/runbooks/deploy-app.md).
+# - Refuses to touch a compose project that has containers not deployed from this App folder.
+# Never rolls back by itself: rollback is `git revert` + deploy again.
+source "$(dirname "$0")/lib.sh"
+need aws dig sops ssh rsync git python3 tar
+
+name='' port='' host=''
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --name) name=$2; shift 2 ;;
+    --port) port=$2; shift 2 ;;
+    --host) host=$2; shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *) break ;;
+  esac
+done
+[[ $# -eq 2 ]] || die "usage: scripts/deploy.sh [--name <project>] [--port <udp port>] [--host <ssh name>] <server> <app>"
+server=$1 app=$2
+src=servers/$server/apps/$app
+[[ -d $src ]] || die "no such App: $src"
+name=${name:-$app}
+[[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "--name must be a compose project name: $name"
+[[ -z $port || ($port =~ ^[0-9]+$ && $port -ge 1024 && $port -le 65535) ]] || die "--port must be 1024-65535: $port"
+host=${host:-$(server_cfg "$server" dns)}
+target=$(operator_user)@$host
+dir=$(apps_dir)/$name
+
+preflight "$server" "$host"
+
+[[ -z $(git status --porcelain -- "$src") ]] \
+  || warn "uncommitted changes under $src are NOT deployed (deploying HEAD $(git rev-parse --short HEAD))"
+
+umask 077
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/fun-deploy.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/app" "$work/rendered"
+git archive HEAD "$src" | tar -x -C "$work/app" --strip-components=4
+
+if [[ -f $work/app/secrets.sops.env ]]; then
+  sops --decrypt --input-type dotenv --output-type dotenv "$work/app/secrets.sops.env" >"$work/secrets.env"
+else
+  : >"$work/secrets.env"
+fi
+render_templates "$work/secrets.env" "$work/app" "$work/rendered" || die "rendering failed: nothing was sent to $host"
+find "$work/app" -name '*.template' -delete
+rm -f "$work/app/secrets.sops.env"
+[[ -z $port ]] || printf 'GAME_PORT=%s\n' "$port" >"$work/app/.env"
+
+log "syncing $src@$(git rev-parse --short HEAD) to $target:$dir"
+rsync -rlt --delete --chmod=D0755,F0644 --exclude=/rendered/ --exclude=/logs/ "$work/app/" "$target:$dir/"
+rsync -rlt --delete --rsync-path="sudo rsync" --chown=1000:1000 --chmod=D0700,F0600 \
+  "$work/rendered/" "$target:$dir/rendered/"
+
+log "docker compose up (project $name)"
+ssh "$target" bash -s -- "$name" "$dir" <<'REMOTE'
+set -euo pipefail
+name=$1 dir=$2
+cd "$dir"
+exec 9>"/tmp/fun-deploy-$name.lock"
+flock -n 9 || { echo "✗ another deploy of $name is running" >&2; exit 1; }
+# Never take over containers this repo didn't create (e.g. the legacy cs16_dedicated is project "cs16").
+foreign=$(docker ps -a --filter "label=com.docker.compose.project=$name" \
+  --format '{{.Names}} {{.Label "com.docker.compose.project.working_dir"}}' | awk -v d="$dir" '$2 != d {print $1}')
+[[ -z $foreign ]] || { echo "✗ compose project $name has containers not deployed from $dir: $foreign. Refusing; use --name for a side-by-side deploy." >&2; exit 1; }
+sudo install -d -o 1000 -g 1000 -m 0750 logs
+sudo chown -R 1000:1000 rendered
+sudo chmod 0700 rendered
+docker compose -p "$name" config -q
+docker compose -p "$name" up -d --build --remove-orphans
+docker compose -p "$name" ps
+REMOTE
+log "deployed $app to $server as $name${port:+ on port $port}"
