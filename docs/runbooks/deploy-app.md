@@ -3,8 +3,8 @@
 `scripts/deploy.sh` pushes `servers/<server>/apps/<app>/` as committed (HEAD) to the Server and runs `docker compose up` there (ADR 0001). It refuses if the instance isn't running or DNS doesn't point at it. Example: `cs16` on `fun-gru1`.
 
 1. Laptop has AWS credentials for the fun account: `aws sts get-caller-identity`.
-2. Start the Server with the n8n form. `make status HOST=fun-gru1` must show `running` and `DNS ok`.
-   While `fun-gru1.davi.dev.br` isn't set up yet, add `SSH_HOST=cs.davi.dev.br` to every `make` below. Never use `fun-gru1.davi.dev.br` before then: it resolves to an unrelated host via a wildcard.
+2. Start the Server with the n8n form. `make status HOST=fun-gru1` must show `running` and `DNS ok` (`fun-gru1.davi.dev.br`, the Server's own record).
+   `DNS stale` right after a start: wait a minute (TTL 60) and retry. Still stale: the n8n form didn't update the record; never override the host to get past it.
 3. Commit your change (uncommitted edits are not deployed).
 4. `make deploy HOST=fun-gru1 APP=cs16`
    Side by side with the legacy server, on a test port: `DEPLOY_ARGS="--name cs16-test --port 27016"`.

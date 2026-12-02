@@ -13,10 +13,10 @@ aws_name_tag: cs16           # EC2 Name tag: scripts/deploy.sh and server.sh fin
 assets_bucket: fun-app-assets-sa-east-1   # public fun assets bucket (docs/adr/0004): scripts/aws-assets-bucket-setup.sh
 backups: true               # App state goes to the private fun backups bucket (docs/adr/0004)
 
-# Expected security group rules (applied by hand in the AWS console; keep this list in sync).
+# Expected security group rules (keep this list in sync; changes: docs/runbooks/cutover-cs16.md step 4).
+# There was never a 27016 rule: cs16-test was only reachable from the Server itself.
 # OPERATOR_IPS is a placeholder: the real allowlist is never committed.
 firewall:
   - {port: 22, proto: tcp, source: "OPERATOR_IPS"}
   - {port: 27015, proto: udp, source: any}   # HLDS game traffic
   - {port: 27015, proto: tcp, source: any}   # legacy container only (HLDS doesn't use TCP); drop at cutover (#7)
-  - {port: 27016, proto: udp, source: any}   # side-by-side test deploy (cs16-test, issue #3); drop at cutover (#7)

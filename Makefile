@@ -1,6 +1,6 @@
 # Operator commands (run on your laptop). See README.md.
-# ARGS passes extra flags to ansible-playbook, e.g. ARGS="-e ansible_host=cs.davi.dev.br" while
-# a Server's own DNS name doesn't point at it yet.
+# ARGS passes extra flags to ansible-playbook, e.g. ARGS="--diff". Hosts are reached by their own DNS name
+# (ansible/inventory.yml); ARGS="-e ansible_host=<name>" only if that name is broken (break-glass).
 ANSIBLE = cd ansible && ansible-playbook --limit $(HOST) $(ARGS)
 
 .PHONY: help deps bootstrap provision check verify deploy status stop lint
@@ -27,9 +27,9 @@ verify: ## Assert on the Server that provisioning holds: make verify HOST=fun-gr
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)
 	$(ANSIBLE) playbooks/verify.yml
 
-# SSH_HOST overrides the name deploy/status SSH to (and check DNS of) while the Server's own DNS name
-# doesn't point at it yet. DEPLOY_ARGS passes options to scripts/deploy.sh. Side-by-side test (issue #3):
-#   make deploy HOST=fun-gru1 APP=cs16 SSH_HOST=cs.davi.dev.br DEPLOY_ARGS="--name cs16-test --port 27016"
+# deploy/status SSH to the Server's own DNS name (dns: in server.yml). SSH_HOST overrides it: an escape
+# hatch for a broken record, not the normal path. DEPLOY_ARGS passes options to scripts/deploy.sh, e.g. a
+# side-by-side test: make deploy HOST=fun-gru1 APP=cs16 DEPLOY_ARGS="--name cs16-test --port 27016"
 HOST_OPT = $(if $(SSH_HOST),--host $(SSH_HOST))
 deploy: ## Deploy an App from git (HEAD): make deploy HOST=fun-gru1 APP=cs16
 	@test -n "$(HOST)" || (echo "HOST=... required" && exit 1)

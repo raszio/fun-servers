@@ -6,7 +6,7 @@ The lock only happens on a run connected as `raszio` after it has checked `sudo 
 
 1. Start the Server (n8n form) and wait until its DNS name points at it.
    Check: `dig +short fun-gru1.davi.dev.br` matches the instance's public IP.
-   While the DNS name isn't set up yet, add `ARGS="-e ansible_host=<the name that does point at it>"` to every `make` below (fun-gru1 today: `ARGS="-e ansible_host=cs.davi.dev.br"`). Never point it at a name you haven't checked: `fun-gru1.davi.dev.br` currently resolves to an unrelated host via a wildcard.
+   A new Server has no record yet: create `A <server> -> <public IP>` (TTL 60, DNS only) in Cloudflare and make the n8n start form rewrite it on every start ([cutover runbook](cutover-cs16.md) has the fun-gru1 example). Until it exists the name resolves to an unrelated host via the `*.davi.dev.br` wildcard: never SSH to it before checking.
 2. `make deps` (once per laptop).
 3. **First run only**, on a fresh Server: `make bootstrap HOST=fun-gru1`. It runs the playbook as `ec2-user` (creates `raszio`), then again as `raszio`, which locks `ec2-user`. After that `ec2-user` can't SSH in, so `make bootstrap` fails on that Server by design: never use it again there. fun-gru1 is past this step.
 4. Every later run, as `raszio`: `make check HOST=fun-gru1` (shows drift), then `make provision HOST=fun-gru1`.
