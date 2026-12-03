@@ -40,7 +40,7 @@ Laptop: `export AWS_PROFILE=<fun account profile>`. Every `make zt` needs `make 
 
 1. Start fun-gru1 with the n8n form.
 2. `make zt HOST=fun-gru1 CMD=status` → `controller: up`, `network wc3: <nwid>, N of M members online`.
-3. New device: the player joins `<nwid>` and sends you its device ID.
+3. New device: the player joins `<nwid>` and sends you its device ID. Windows players: send them `wc3-zerotier.bat` (section 5); it joins and shows the ID.
 4. `make zt HOST=fun-gru1 CMD=members` → it is on a `!` line.
 5. `make zt HOST=fun-gru1 CMD="authorize <device-id> <person>-<device>"`.
 6. Who is on: `make zt HOST=fun-gru1 CMD=members`. `offline` lags ~8 min; `online (relayed)` is fine.
@@ -80,3 +80,12 @@ Laptop: `export AWS_PROFILE=<fun account profile>`. Every `make zt` needs `make 
    ```
    Still nothing: disable the other adapters for the session.
 9. Everyone on WC3 1.29.1.9160, game port 6112 (Options → Gameplay), one WC3 per PC.
+
+## 5. Windows players: wc3-zerotier.bat
+
+`servers/fun-gru1/players/wc3-zerotier.bat`: double-click, "Yes" to Administrator. Installs ZeroTier (winget), joins, shows and copies the device ID, waits for `authorize`, then section 4 steps 7-8 plus a firewall rule for TCP/UDP 6112. Safe to run again. The repo copy has `__NETWORK_ID__` (`make lint` refuses a real ID).
+
+1. `make zt HOST=fun-gru1 CMD=status` → `<nwid>`.
+2. `sed 's/__NETWORK_ID__/<nwid>/' servers/fun-gru1/players/wc3-zerotier.bat > ~/wc3-zerotier/wc3-zerotier.bat`
+3. Send that copy to the player (WhatsApp, as a file). Then section 2, steps 4-5.
+4. Linux player (Wine): `sudo ip route add 255.255.255.255/32 dev <zt interface>` each session (WC3's search goes out the default route otherwise); Wi-Fi LAN games disappear meanwhile.
