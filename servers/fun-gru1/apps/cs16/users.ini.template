@@ -48,3 +48,4 @@
 "${ADMIN3_STEAMID}" "${ADMIN3_PASSWORD}" "bcdefgijmnopqrstu" "c"
 "${ADMIN4_STEAMID}" "${ADMIN4_PASSWORD}" "bcdefgijmnopqrstu" "c"
 "${ADMIN5_STEAMID}" "${ADMIN5_PASSWORD}" "bcdefgijmnopqrstu" "c"
+"${ADMIN6_STEAMID}" "${ADMIN6_PASSWORD}" "bcdefgijmnopqrstu" "c"
