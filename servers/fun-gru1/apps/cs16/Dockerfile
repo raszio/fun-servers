@@ -6,6 +6,9 @@
 # REUNION_VERSION pinned here; amxmodx.org publishes neither signatures nor checksums. Those SHA-256 pins are
 # trust-on-first-use: they prove the bytes have not changed since we pinned them, not who built them.
 # Bump a pin on purpose: version and checksum together, then re-run the ADR 0006 checklist.
+# Advanced Quake Sounds (AQS, MIT) is one source file pinned by git commit + SHA-256, compiled in stage 2 with the
+# pinned AMX Mod X's own amxxpc. Its config is addons/amxmodx/configs/AQS.ini; its sounds are App content
+# (sound/quake_sounds/ in the assets bucket).
 
 # Stage 1: download and verify the releases, laid out like /home/steam/cstrike. A wrong checksum or
 # signature fails the build. AMX Mod X 1.10 has no stable release: one git build is pinned (ADR 0006).
@@ -22,6 +25,8 @@ ARG AMXX_BASE_SHA256=ca8aae6fa1c5fdd9951eb4aaececb4d3f48a72543a15d223176e6a01870
 ARG AMXX_CSTRIKE_SHA256=22741b6ab71c059d9d674cce49c64a72f588fcd76c3db52e05b133ec28f1414c
 ARG REUNION_VERSION=0.2.0.25
 ARG REUNION_SHA256=0f238276719274216bd169c578eac2db4e041946b8b9f0e407e41ef9d85efdf5
+ARG AQS_COMMIT=6e9d36a01469150c94bd68ccebe6d5ca6f0b9292
+ARG AQS_SHA256=177a0579fa3909e847c3af2adab64b23231362a3ec8372ca9f6e05c48b78f6e3
 COPY rehlds-release-key.asc /tmp/
 WORKDIR /dl
 RUN set -eu; gh=https://github.com/rehlds; amxx="https://www.amxmodx.org/amxxdrop/${AMXX_BUILD%.*-*}" \
@@ -34,9 +39,11 @@ RUN set -eu; gh=https://github.com/rehlds; amxx="https://www.amxmodx.org/amxxdro
  && get reunion.zip      "$gh/ReUnion/releases/download/$REUNION_VERSION/reunion-$REUNION_VERSION.zip" \
  && get amxx-base.tgz    "$amxx/amxmodx-$AMXX_BUILD-base-linux.tar.gz" \
  && get amxx-cstrike.tgz "$amxx/amxmodx-$AMXX_BUILD-cstrike-linux.tar.gz" \
+ && get AQS.sma          "https://raw.githubusercontent.com/ClaudiuHKS/AdvancedQuakeSounds/$AQS_COMMIT/AQS.sma" \
  && printf '%s  %s\n' \
       "$REHLDS_SHA256" rehlds.zip  "$REGAMEDLL_SHA256" regamedll.zip  "$METAMOD_SHA256" metamod.zip \
       "$REUNION_SHA256" reunion.zip  "$AMXX_BASE_SHA256" amxx-base.tgz  "$AMXX_CSTRIKE_SHA256" amxx-cstrike.tgz \
+      "$AQS_SHA256" AQS.sma \
     | sha256sum -c - \
  && gpg --dearmor </tmp/rehlds-release-key.asc >/tmp/rehlds.gpg \
  && gpgv --keyring /tmp/rehlds.gpg rehlds.zip.asc rehlds.zip \
@@ -48,6 +55,7 @@ RUN set -eu; gh=https://github.com/rehlds; amxx="https://www.amxmodx.org/amxxdro
  && cp metamod/addons/metamod/metamod_i386.so metamod/addons/metamod/config.ini $out/cstrike/addons/metamod/ \
  && cp reunion/bin/Linux/reunion_mm_i386.so $out/cstrike/addons/reunion/ \
  && tar -xzf amxx-base.tgz -C $out/cstrike && tar -xzf amxx-cstrike.tgz -C $out/cstrike \
+ && cp AQS.sma $out/cstrike/addons/amxmodx/scripting/ \
  && chmod 0755 $out/hlds_linux $out/hltv
 
 # Stage 2: the base minus what we replace. Its custom content comes from the fun assets bucket, mounted as
@@ -68,6 +76,10 @@ RUN cd /home/steam/cstrike/cstrike \
  && grep -qx 'gamedll_linux "addons/metamod/metamod_i386.so"' liblist.gam \
  && chown -R steam:steam addons/podbot
 COPY --from=releases --chown=steam:steam /out/ /home/steam/cstrike/
+# amxxpc is a 32-bit glibc binary: it runs here (the base has the 32-bit libs HLDS needs), not in alpine.
+RUN cd /home/steam/cstrike/cstrike/addons/amxmodx/scripting \
+ && ./amxxpc AQS.sma -o../plugins/AQS.amxx \
+ && chown steam:steam ../plugins/AQS.amxx
 
 # Stage 3: stage 2's filesystem as one layer, so the deleted files are really gone (deleting them in a
 # layer on top of the base would only hide them). COPY drops the base's image config: re-declare it
