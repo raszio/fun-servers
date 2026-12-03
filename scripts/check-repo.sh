@@ -54,5 +54,11 @@ while IFS= read -r f; do
   msg=$(scripts/zerotier-rules.sh --check "$f" 2>&1) || err "${msg#✗ }"
 done < <(git ls-files 'servers/**/network.json')
 
+# 7. Player scripts (servers/*/players/) keep the ZeroTier network ID as a placeholder: the Operator renders a
+#    copy with the real ID outside the repo (docs/runbooks/zerotier.md).
+while IFS= read -r f; do
+  grep -q '__NETWORK_ID__' "$f" || err "$f: lost its __NETWORK_ID__ placeholder (a real network ID? keep it out of the repo)"
+done < <(git ls-files 'servers/*/players/*')
+
 ((fail)) && exit 1
 echo "✓ repo checks passed"
