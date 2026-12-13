@@ -15,8 +15,9 @@
 #   Server's own DNS name, while that doesn't point at it yet (docs/runbooks/deploy-app.md).
 # - App content (docs/runbooks/app-content.md): if the App has content.yml, syncs s3://<assets_bucket
 #   from server.yml>/<prefix>/ into a cache on this laptop, refuses if a map named in mapcycle.txt or
-#   maps.ini is neither in that content nor in stock-maps.txt, then rsyncs it to <app dir>/content/ on
-#   the Server (exact mirror). Pushed from the laptop: the Server has no AWS credentials.
+#   maps.ini is neither in that content nor in stock-maps.txt, or a sound named in AQS.ini is not in it,
+#   then rsyncs it to <app dir>/content/ on the Server (exact mirror). Pushed from the laptop: the Server
+#   has no AWS credentials.
 # - App state (bans, stats, a controller's database): files compose mounts from ./state/, or ./state itself as
 #   one directory mount, live in <app dir>/state/ on the Server and are never synced over. Before `up`, the
 #   Server's fun-app-state (Ansible role app_state) restores state/ from the backups bucket if it is empty
@@ -88,6 +89,8 @@ if [[ -f $work/app/content.yml ]]; then
     || die "couldn't fetch App content from $url/: nothing was sent to $host"
   check_maps "$work/app" "$content" "$url" \
     || die "maps missing from the App content: upload them to $url/maps/ or remove them from the list. Nothing was sent to $host"
+  check_sounds "$work/app" "$content" "$url" \
+    || die "sounds missing from the App content: upload them to $url/sound/ or remove them from AQS.ini. Nothing was sent to $host"
 fi
 
 log "syncing $src@$(git rev-parse --short HEAD) to $target:$dir"

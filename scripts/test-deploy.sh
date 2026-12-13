@@ -430,6 +430,17 @@ rm -rf "$sb"
 
 new_sandbox
 with_content
+mkdir -p "$sb/repo/servers/test-srv/apps/demo/addons/amxmodx/configs"
+printf '# x.wav in a comment\nHEADSHOT SOUNDS =   x/a.wav , x/gone.wav\nSOUND = 1 REQUIREDKILLS 3 =  x/a.wav\nSOUND = 1 MESSAGE @  %%s is on TRIPLE KILL!\nSOUND = 2 REQUIREDKILLS 5 =  x/gone2.wav\n' \
+  >"$sb/repo/servers/test-srv/apps/demo/addons/amxmodx/configs/AQS.ini"
+git -C "$sb/repo" add -A && git -C "$sb/repo" -c user.name=t -c user.email=t@t commit -qm aqs
+run scripts/deploy.sh test-srv demo
+check "deploy refuses a sound in AQS.ini that isn't in the content" \
+  eval 'refused && says "x/gone.wav" && says "x/gone2.wav" && ! says "sound x/a.wav" && says "s3://test-assets/demo/sound/x/gone.wav" && no_ssh'
+rm -rf "$sb"
+
+new_sandbox
+with_content
 touch "$sb/s3.fail"
 run scripts/deploy.sh test-srv demo
 check "deploy refuses when the content can't be fetched" \

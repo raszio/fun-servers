@@ -31,10 +31,11 @@ Streaming files out of a container: always `--log-driver none` (otherwise Docker
 
 ## Quake sounds (cs16)
 
-Plugin AQS (compiled in the image, `AQS_COMMIT` in the Dockerfile) plays kill/round sounds listed in `servers/fun-gru1/apps/cs16/addons/amxmodx/configs/AQS.ini`. The WAVs are content under `s3://fun-app-assets-sa-east-1/cs16/sound/quake_sounds/`. Format: WAV PCM mono, 22050 Hz (or 11025), 8 or 16 bit.
+Plugin AQS (compiled in the image, `AQS_COMMIT` in the Dockerfile) plays kill/round sounds listed in `servers/fun-gru1/apps/cs16/addons/amxmodx/configs/AQS.ini`. Both that file and the sounds are built by the [cstrike-sounds-gg](https://github.com/raszio/cstrike-sounds-gg) repo (`~/repos/cstrike-sounds-gg`, its `AGENTS.md`): WAVs go to `s3://fun-app-assets-sa-east-1/cs16/sound/gg/`, named `<id>_<hash6>.wav` so changed audio gets a new path (clients cache a path forever). The old stock set stays under `sound/quake_sounds/`. Deploy refuses if `AQS.ini` names a sound that isn't in the bucket.
 
-1. Convert if needed: `ffmpeg -i in.mp3 -ac 1 -ar 22050 -acodec pcm_s16le out.wav`.
-2. `aws s3 cp out.wav s3://fun-app-assets-sa-east-1/cs16/sound/quake_sounds/out.wav`.
-3. Reference it in `AQS.ini` as `quake_sounds/out.wav`, commit, `make deploy HOST=fun-gru1 APP=cs16`.
+1. In `~/repos/cstrike-sounds-gg`: change sounds (its README), `make build`, `make check`, commit there.
+2. Upload, adding files only: `aws s3 sync ~/repos/cstrike-sounds-gg/dist/sound/gg/ s3://fun-app-assets-sa-east-1/cs16/sound/gg/`.
+3. `cp ~/repos/cstrike-sounds-gg/dist/addons/amxmodx/configs/AQS.ini servers/fun-gru1/apps/cs16/addons/amxmodx/configs/AQS.ini`, commit.
+4. `make deploy HOST=fun-gru1 APP=cs16` (AQS.ini is in the image: the deploy rebuilds it). Sounds load on the next map.
 
-Remove a sound: take it out of `AQS.ini` and deploy first, then `aws s3 rm` it. Players turn sounds off for themselves with `/sounds`.
+Remove a sound: deploy an `AQS.ini` without it first, then `aws s3 rm` it. Players turn sounds off for themselves with `/sounds`.
