@@ -47,6 +47,22 @@ check_maps() {
   return "$bad"
 }
 
+# check_sounds <app dir> <content dir> <content url> -> every sound named in the App's AQS.ini
+#   (addons/amxmodx/configs/AQS.ini: "... SOUNDS = a.wav , b.wav" and "SOUND = n REQUIREDKILLS k = a.wav"
+#   lines) must be <content dir>/sound/<path>. AQS precaches them all at map load, so a missing one breaks
+#   that sound for every player. Prints one line per missing sound and fails if any is missing.
+check_sounds() {
+  local app=$1 content=$2 url=$3 ini=$1/addons/amxmodx/configs/AQS.ini s bad=0
+  [[ -f $ini ]] || return 0
+  while read -r s; do
+    [[ -f $content/sound/$s ]] && continue
+    printf '✗ AQS.ini names sound %s, but %s/sound/%s does not exist\n' "$s" "$url" "$s" >&2
+    bad=1
+  done < <(sed -n -E 's/\r$//; /^(SOUND = [0-9]+ REQUIREDKILLS |[A-Z ]+SOUNDS[[:space:]]*=)/{s/.*=//; s/#.*//; s/,/\n/g; p}' "$ini" \
+             | awk 'NF {print $1}' | sort -u)
+  return "$bad"
+}
+
 # download_url <app dir> -> "<host> <path>" of the App's fastdl URL: sv_downloadurl in its server.cfg.template,
 #   e.g. "http://cs16fastdl.davi.dev.br/cstrike/" -> "cs16fastdl.davi.dev.br /cstrike/".
 download_url() {

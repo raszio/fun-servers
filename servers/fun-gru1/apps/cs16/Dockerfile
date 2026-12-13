@@ -8,7 +8,7 @@
 # Bump a pin on purpose: version and checksum together, then re-run the ADR 0006 checklist.
 # Advanced Quake Sounds (AQS, MIT) is one source file pinned by git commit + SHA-256, compiled in stage 2 with the
 # pinned AMX Mod X's own amxxpc. Its config is addons/amxmodx/configs/AQS.ini; its sounds are App content
-# (sound/quake_sounds/ in the assets bucket).
+# (sound/gg/ in the assets bucket, built by the cstrike-sounds-gg repo: docs/runbooks/app-content.md).
 
 # Stage 1: download and verify the releases, laid out like /home/steam/cstrike. A wrong checksum or
 # signature fails the build. AMX Mod X 1.10 has no stable release: one git build is pinned (ADR 0006).
